@@ -23,6 +23,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
     pathname?.includes('/admin/stock-transactions') ||
     pathname?.includes('/admin/ingredients') ||
     pathname?.includes('/admin/products') ||
+    pathname?.includes('/admin/recipes') ||
     pathname?.includes('/admin/stock-out') ||
     pathname?.includes('/admin/stock-in') ||
     pathname?.includes('/admin/stock-requests') ||

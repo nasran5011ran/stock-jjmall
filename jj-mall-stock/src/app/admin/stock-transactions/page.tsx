@@ -65,7 +65,7 @@ export default function AdminStockTransactionsPage() {
   // Filters
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
   const [ingredientFilter, setIngredientFilter] = useState<string>('ALL');
-  const [dateFilter, setDateFilter] = useState<string>('ALL');
+  const [dateFilter, setDateFilter] = useState<string>('MONTH');
   const [search, setSearch] = useState<string>('');
 
   // Instant SWR Cache with Real-time Auto-refresh
@@ -511,10 +511,10 @@ export default function AdminStockTransactionsPage() {
               onChange={(e) => setDateFilter(e.target.value)}
               className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/50 text-slate-700 font-medium focus:outline-none cursor-pointer"
             >
-              <option value="ALL">🗓️ ช่วงเวลาทั้งหมด</option>
+              <option value="MONTH">📆 30 วันล่าสุด (ค่าเริ่มต้น)</option>
               <option value="TODAY">📅 วันนี้ (Today)</option>
               <option value="WEEK">🗓️ 7 วันล่าสุด</option>
-              <option value="MONTH">📆 30 วันล่าสุด</option>
+              <option value="ALL">🗓️ ช่วงเวลาทั้งหมด</option>
             </select>
           </div>
 
@@ -1183,6 +1183,7 @@ export default function AdminStockTransactionsPage() {
           </div>
         </div>
       )}
+      <style dangerouslySetInnerHTML={{ __html: '@media print { @page { size: A4 landscape; margin: 6mm 8mm; } }' }} />
     </div>
   );
 }

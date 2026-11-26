@@ -32,6 +32,7 @@ import {
 import { useAuth } from '@/context/auth-context';
 import { showSuccessAlert, showErrorAlert, confirmActionAlert, confirmRejectAlert } from '@/lib/sweetalert';
 import Pagination from '@/components/Pagination';
+import SearchableSelect from '@/components/ui/searchable-select';
 
 interface Ingredient {
   id: number;
@@ -664,45 +665,27 @@ export default function AdminStockAdjustmentsPage() {
       {/* Unified Filters: ร้านค้า / สาขา + สถานะ + ช่องค้นหา (ในบรรทัดเดียวกัน) */}
       <div className="bg-white p-3 sm:p-3.5 rounded-3xl border border-slate-200 shadow-2xs flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* เลือกร้านค้า / สาขา */}
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-2xl border border-slate-200/80">
-            <span className="px-2.5 text-xs font-bold text-slate-500 shrink-0">ร้านค้า / สาขา:</span>
-            <button
-              type="button"
-              onClick={() => {
-                setStoreFilter('ALL');
-                setCurrentPage(1);
-              }}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-                storeFilter === 'ALL'
-                  ? 'bg-emerald-600 text-white shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
-              }`}
-            >
-              ทุกสาขา ({adjustments.length})
-            </button>
-            {staffStores.map((st: any) => {
-              const count = adjustments.filter((adj) => adj.requestedBy?.id === st.id).length;
-              const isSelected = storeFilter === String(st.id);
-              return (
-                <button
-                  key={st.id}
-                  type="button"
-                  onClick={() => {
-                    setStoreFilter(String(st.id));
-                    setCurrentPage(1);
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-                    isSelected
-                      ? 'bg-emerald-600 text-white shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
-                  }`}
-                >
-                  {st.name} ({count})
-                </button>
-              );
-            })}
-          </div>
+          {/* เลือกร้านค้า / สาขา (Searchable 1-Box Dropdown) */}
+          <SearchableSelect
+            icon="store"
+            defaultValue="ALL"
+            prefixLabel="ร้านค้า / สาขา:"
+            searchPlaceholder="ค้นหาร้านค้า..."
+            value={storeFilter}
+            onChange={(val) => {
+              setStoreFilter(val);
+              setCurrentPage(1);
+            }}
+            options={[
+              { value: 'ALL', label: 'ทุกสาขา', count: adjustments.length },
+              ...staffStores.map((st: any) => ({
+                value: String(st.id),
+                label: st.name,
+                count: adjustments.filter((adj) => adj.requestedBy?.id === st.id).length,
+              })),
+            ]}
+            className="w-full sm:w-72"
+          />
 
           <div className="h-6 w-px bg-slate-200 hidden lg:block" />
 
@@ -2136,6 +2119,7 @@ export default function AdminStockAdjustmentsPage() {
           </div>
         </div>
       )}
+      <style dangerouslySetInnerHTML={{ __html: '@media print { @page { size: A4 landscape; margin: 6mm 8mm; } }' }} />
     </div>
   );
 }

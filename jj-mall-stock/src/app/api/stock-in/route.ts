@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
     const limit = parseInt(searchParams.get('limit') || '100', 10);
     const targetStoreId = searchParams.get('storeId');
 
-    // 1. Fetch all active ingredients
+    // 1. Fetch all active ingredients with store info
     const allIngredients = await prisma.ingredient.findMany({
       where: { status: 'ACTIVE' },
       select: {
@@ -31,8 +31,12 @@ export async function GET(req: NextRequest) {
         currentStock: true,
         costPerUnit: true,
         minStock: true,
+        storeId: true,
+        store: {
+          select: { id: true, name: true, username: true },
+        },
       },
-      orderBy: { name: 'asc' },
+      orderBy: [{ storeId: 'asc' }, { name: 'asc' }],
     });
 
     // 2. Fetch all active staff users / stores for selection
@@ -235,20 +239,71 @@ export async function POST(req: NextRequest) {
 
         if (isNaN(qtyIn) || qtyIn <= 0) continue;
 
+        let targetIng: any = null;
+
+        // If ingredient ID was chosen, verify if it belongs to recipient store
+        if (ingId && !isNaN(ingId) && ingId > 0) {
+          targetIng = await tx.ingredient.findUnique({
+            where: { id: ingId },
+            include: { store: true },
+          });
+
+          // If ingredient belongs to another store, match or auto-clone for this recipient store
+          if (targetIng && targetIng.storeId && targetIng.storeId !== recipientUserId) {
+            let storeIng = await tx.ingredient.findFirst({
+              where: {
+                name: targetIng.name,
+                storeId: recipientUserId,
+              },
+            });
+
+            if (!storeIng) {
+              let finalCode = targetIng.code;
+              const codeExists = await tx.ingredient.findFirst({
+                where: { code: finalCode, storeId: recipientUserId },
+              });
+              if (codeExists) {
+                let counter = 1;
+                finalCode = `ING-${Date.now().toString().slice(-4)}${counter++}`;
+              }
+
+              storeIng = await tx.ingredient.create({
+                data: {
+                  code: finalCode,
+                  name: targetIng.name,
+                  category: targetIng.category || 'ทั่วไป',
+                  unit: targetIng.unit || 'ชิ้น',
+                  currentStock: 0,
+                  minStock: targetIng.minStock || 0,
+                  costPerUnit: unitCost !== undefined && unitCost > 0 ? unitCost : targetIng.costPerUnit,
+                  status: 'ACTIVE',
+                  storeId: recipientUserId,
+                },
+              });
+            }
+
+            targetIng = storeIng;
+            ingId = storeIng.id;
+          }
+        }
+
         // Support custom written ingredient name (เขียนชื่อวัตถุดิบเอง บันทึกเข้าเป็นวัตถุดิบในระบบ)
-        if (!ingId || isNaN(ingId) || ingId <= 0) {
+        if (!targetIng && (!ingId || isNaN(ingId) || ingId <= 0)) {
           const rawName = (item.name || item.ingredientName || item.customName || '').trim();
           if (!rawName) continue;
 
-          // Check if ingredient exists by name
+          // Check if ingredient exists by name in this specific store
           let existingIng = await tx.ingredient.findFirst({
-            where: { name: rawName },
+            where: {
+              name: rawName,
+              storeId: recipientUserId,
+            },
           });
 
           if (!existingIng) {
             let finalCode = `ING-${Math.floor(100 + Math.random() * 900)}`;
             let counter = 1;
-            while (await tx.ingredient.findUnique({ where: { code: finalCode } })) {
+            while (await tx.ingredient.findFirst({ where: { code: finalCode, storeId: recipientUserId } })) {
               finalCode = `ING-${Date.now().toString().slice(-4)}${counter++}`;
             }
 
@@ -262,12 +317,16 @@ export async function POST(req: NextRequest) {
                 minStock: 0,
                 costPerUnit: unitCost || 0,
                 status: 'ACTIVE',
+                storeId: recipientUserId,
               },
             });
           }
 
+          targetIng = existingIng;
           ingId = existingIng.id;
         }
+
+        if (!targetIng) continue;
 
         // 1. Update ingredient stock and cost in database
         const updateData: any = {

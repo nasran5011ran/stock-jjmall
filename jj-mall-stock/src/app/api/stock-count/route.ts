@@ -29,9 +29,14 @@ export async function GET(req: NextRequest) {
       whereClause.storeId = Number(storeFilter);
     }
 
-    // 1. Fetch all active ingredients for count sheet
+    // 1. Fetch active ingredients for count sheet (scoped to store for STAFF)
+    const ingredientWhere: any = { status: 'ACTIVE' };
+    if (session.role === 'STAFF') {
+      ingredientWhere.storeId = session.id;
+    }
+
     const ingredients = await prisma.ingredient.findMany({
-      where: { status: 'ACTIVE' },
+      where: ingredientWhere,
       select: {
         id: true,
         code: true,
@@ -41,6 +46,7 @@ export async function GET(req: NextRequest) {
         currentStock: true,
         costPerUnit: true,
         minStock: true,
+        storeId: true,
       },
       orderBy: [{ category: 'asc' }, { name: 'asc' }],
     });
@@ -334,10 +340,19 @@ export async function POST(req: NextRequest) {
       items, // Array of { ingredientId: number, actualQuantity: number }
     } = body;
 
-    // If request is from STAFF, enforce STORE location and their own storeId
-    if (session.role === 'STAFF') {
-      location = 'STORE';
+    // In this business model, each branch is an independent store (no central warehouse)
+    location = 'STORE';
+    if (!storeId && session.role === 'STAFF') {
       storeId = session.id;
+    }
+    if (!storeId) {
+      const firstActiveStore = await prisma.user.findFirst({
+        where: { role: 'STAFF', status: 'ACTIVE' },
+        select: { id: true },
+      });
+      if (firstActiveStore) {
+        storeId = firstActiveStore.id;
+      }
     }
 
     if (!items || !Array.isArray(items) || items.length === 0) {
@@ -348,17 +363,11 @@ export async function POST(req: NextRequest) {
     }
 
     // Resolve store name
-    let storeName = 'คลังสินค้าส่วนกลาง JJ Mall';
+    let storeName = 'หน้าร้านค้า';
     let targetStore: any = null;
     let storeReconciliationMap = new Map<number, any>();
 
-    if (location === 'STORE') {
-      if (!storeId) {
-        return NextResponse.json(
-          { success: false, message: 'กรุณาเลือกร้านค้า/จุดขายที่ทำการตรวจนับ' },
-          { status: 400 }
-        );
-      }
+    if (storeId) {
       targetStore = await prisma.user.findUnique({
         where: { id: Number(storeId) },
         select: { id: true, name: true, username: true },
@@ -390,7 +399,7 @@ export async function POST(req: NextRequest) {
 
       // 2. Prepare items data
       const countItemsData: any[] = [];
-      const stockUpdates: { id: number; newStock: number; diff: number; ing: any }[] = [];
+      const stockUpdates: { id: number; newStock: number; diff: number; systemQuantity?: number; ing: any }[] = [];
 
       for (const item of items) {
         const ingId = Number(item.ingredientId);
@@ -440,12 +449,12 @@ export async function POST(req: NextRequest) {
           salesQuantity: salesQty,
         });
 
-        if (syncStock && diffQty !== 0 && location === 'WAREHOUSE') {
-          // Only central warehouse count updates Ingredient.currentStock!
+        if (syncStock) {
           stockUpdates.push({
             id: ingId,
             newStock: actualQty,
             diff: diffQty,
+            systemQuantity: systemQty,
             ing: dbIng,
           });
         }
@@ -461,8 +470,8 @@ export async function POST(req: NextRequest) {
           countNumber: finalCountNumber,
           countDate: new Date(),
           status: 'COMPLETED',
-          location,
-          storeId: location === 'STORE' && targetStore ? targetStore.id : null,
+          location: 'STORE',
+          storeId: targetStore ? targetStore.id : null,
           storeName,
           note: note ? note.trim() : null,
           createdById: session.id,
@@ -482,55 +491,35 @@ export async function POST(req: NextRequest) {
         },
       });
 
-      // 4. Warehouse Count Sync: update ingredient currentStock and record stockTransaction
-      if (location === 'WAREHOUSE' && syncStock && stockUpdates.length > 0) {
+      // 4. Update ingredient currentStock in database and record StockTransaction for audit trail
+      if (syncStock && stockUpdates.length > 0) {
+        const effectiveStoreId = targetStore?.id || session.id;
+
         for (const update of stockUpdates) {
+          // Always update the ingredient's current stock to the actual counted quantity!
           await tx.ingredient.update({
             where: { id: update.id },
             data: { currentStock: update.newStock },
           });
 
-          const isSurplus = update.diff > 0;
-          const qtyIn = isSurplus ? Math.abs(update.diff) : 0;
-          const qtyOut = !isSurplus ? Math.abs(update.diff) : 0;
-
-          await tx.stockTransaction.create({
-            data: {
-              transactionNumber: `TX-COUNT-${finalCountNumber}-${update.ing.code}-${Date.now().toString().slice(-4)}`,
-              ingredientId: update.id,
-              type: TransactionType.PHYSICAL_COUNT,
-              quantityIn: qtyIn,
-              quantityOut: qtyOut,
-              balanceAfter: update.newStock,
-              refType: 'WAREHOUSE_COUNT',
-              refId: finalCountNumber,
-              note: `ตรวจนับคลังกลาง #${finalCountNumber}: ${isSurplus ? 'สต็อกเกิน' : 'สต็อกขาด'} ${Math.abs(update.diff)} ${update.ing.unit}`,
-              createdById: session.id,
-            },
-          });
-        }
-      }
-
-      // 5. Store Count Audit Log (without modifying Central Warehouse Ingredient.currentStock)
-      if (location === 'STORE' && syncStock) {
-        for (const item of countItemsData) {
-          if (item.diffQuantity !== 0) {
-            const isSurplus = item.diffQuantity > 0;
-            const dbIng = ingMap.get(item.ingredientId);
-            const currWarehouseStock = dbIng ? Number(dbIng.currentStock) : 0;
+          // Record stock transaction for audit trail if there's any variance
+          if (update.diff !== 0) {
+            const isSurplus = update.diff > 0;
+            const qtyIn = isSurplus ? Math.abs(update.diff) : 0;
+            const qtyOut = !isSurplus ? Math.abs(update.diff) : 0;
 
             await tx.stockTransaction.create({
               data: {
-                transactionNumber: `TX-STORE-COUNT-${finalCountNumber}-${dbIng?.code || item.ingredientId}-${Date.now().toString().slice(-4)}`,
-                ingredientId: item.ingredientId,
+                transactionNumber: `TX-COUNT-${finalCountNumber}-${update.ing.code}-${Date.now().toString().slice(-4)}`,
+                ingredientId: update.id,
                 type: TransactionType.PHYSICAL_COUNT,
-                quantityIn: isSurplus ? Math.abs(item.diffQuantity) : 0,
-                quantityOut: !isSurplus ? Math.abs(item.diffQuantity) : 0,
-                balanceAfter: currWarehouseStock, // Central warehouse stock remains untouched
+                quantityIn: qtyIn,
+                quantityOut: qtyOut,
+                balanceAfter: update.newStock, // The verified physically counted balance
                 refType: 'STORE_COUNT',
                 refId: finalCountNumber,
-                note: `ตรวจนับสต็อก [${storeName}] #${finalCountNumber}: ${isSurplus ? 'สต็อกเกิน' : 'สต็อกขาด'} ${Math.abs(item.diffQuantity)} ${dbIng?.unit || ''} (ในร้านควรมี ${item.systemQuantity}, นับจริง ${item.actualQuantity})`,
-                createdById: targetStore?.id || session.id,
+                note: `ตรวจนับสต็อก [${storeName}] #${finalCountNumber}: ${isSurplus ? 'สต็อกเกิน' : 'สต็อกขาด'} ${Math.abs(update.diff)} ${update.ing.unit} (ในระบบควรมี ${update.systemQuantity}, นับจริง ${update.newStock}) [STORE_ID:${effectiveStoreId}]`,
+                createdById: effectiveStoreId,
               },
             });
           }

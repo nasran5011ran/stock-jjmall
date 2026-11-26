@@ -27,6 +27,9 @@ export async function GET(req: NextRequest) {
     if (productId) {
       where.productId = parseInt(productId, 10);
     }
+    if (requestedStoreId) {
+      where.product = { storeId: requestedStoreId };
+    }
 
     // Fetch active staff stores for store-level stock calculations
     const staffStores = await prisma.user.findMany({
@@ -69,7 +72,13 @@ export async function GET(req: NextRequest) {
         },
         items: {
           include: {
-            ingredient: true,
+            ingredient: {
+              include: {
+                store: {
+                  select: { id: true, name: true, username: true },
+                },
+              },
+            },
           },
         },
       },
@@ -85,8 +94,8 @@ export async function GET(req: NextRequest) {
       let minMaxCups = Infinity;
       let limitingIngredient: any = null;
 
-      // Determine store balance map: prioritize requested store, product store, or first staff store
-      const storeId = requestedStoreId || recipe.product.storeId || recipe.product.store?.id || (staffStores[0]?.id ?? null);
+      // Determine store balance map: strictly prioritize product's own store, or requested store
+      const storeId = recipe.product.storeId || recipe.product.store?.id || requestedStoreId || (staffStores[0]?.id ?? null);
       const storeList = storeId && storeBalances[storeId] ? storeBalances[storeId] : null;
       const storeStockMap = new Map<number, number>();
       if (storeList) {
@@ -271,11 +280,38 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Verify all ingredient IDs exist in database
+    // Verify product exists and get its storeId
+    const product = await prisma.product.findUnique({
+      where: { id: Number(productId) },
+      include: {
+        store: {
+          select: { id: true, name: true, username: true },
+        },
+      },
+    });
+
+    if (!product) {
+      return NextResponse.json(
+        { success: false, message: 'ไม่พบสินค้าที่ระบุในระบบ' },
+        { status: 404 }
+      );
+    }
+
+    // Verify all ingredient IDs exist in database and include store information
     const ingredientIds = validItems.map((it: any) => Number(it.ingredientId));
     const existingIngs = await prisma.ingredient.findMany({
       where: { id: { in: ingredientIds } },
-      select: { id: true, unit: true },
+      select: {
+        id: true,
+        name: true,
+        code: true,
+        unit: true,
+        storeId: true,
+        costPerUnit: true,
+        store: {
+          select: { id: true, name: true, username: true },
+        },
+      },
     });
     if (existingIngs.length !== ingredientIds.length) {
       return NextResponse.json(
@@ -283,6 +319,23 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+
+    // Validate that all ingredients belong to the same store as the product
+    if (product.storeId) {
+      const mismatched = existingIngs.find((ing) => ing.storeId && ing.storeId !== product.storeId);
+      if (mismatched) {
+        const prodStoreName = product.store?.name || `ร้านรหัส ${product.storeId}`;
+        const ingStoreName = mismatched.store?.name || `ร้านรหัส ${mismatched.storeId}`;
+        return NextResponse.json(
+          {
+            success: false,
+            message: `วัตถุดิบ "${mismatched.name}" เป็นของร้าน "${ingStoreName}" ไม่ตรงกับสินค้า "${product.name}" ซึ่งสังกัดร้าน "${prodStoreName}" กรุณาเลือกเฉพาะวัตถุดิบของร้าน "${prodStoreName}"`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     const ingMap = new Map(existingIngs.map((i) => [i.id, i]));
 
     // Create recipe and items in transaction (Strict existing ingredients only)

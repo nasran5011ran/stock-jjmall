@@ -16,10 +16,20 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const type = searchParams.get('type') || 'ALL';
     const ingredientId = searchParams.get('ingredientId') || 'ALL';
+    const storeIdParam = searchParams.get('storeId') || 'ALL';
     const dateRange = searchParams.get('dateRange') || 'ALL';
     const limit = parseInt(searchParams.get('limit') || '150', 10);
 
     const whereClause: any = {};
+
+    // Filter by store
+    if (storeIdParam !== 'ALL') {
+      const storeIdNum = Number(storeIdParam);
+      whereClause.OR = [
+        { createdById: storeIdNum },
+        { note: { contains: `[STORE_ID:${storeIdNum}]` } },
+      ];
+    }
 
     // Filter by type
     if (type !== 'ALL') {
@@ -170,6 +180,7 @@ export async function GET(req: NextRequest) {
       success: true,
       transactions,
       ingredients,
+      staffStores: activeStores,
       metrics: {
         totalTransactions: allTxTypes.length,
         purchaseCount,

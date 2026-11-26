@@ -85,35 +85,46 @@ export async function PUT(
     const body = await req.json();
     const { code, name, category, unit, currentStock, minStock, costPerUnit, status, storeId } = body;
 
-    // Check code collision
+    const currentIng = await prisma.ingredient.findUnique({
+      where: { id: ingredientId },
+      select: { storeId: true },
+    });
+
+    const effectiveStoreId = storeId !== undefined
+      ? (storeId && storeId !== '' && storeId !== 'CENTRAL' ? Number(storeId) : null)
+      : (currentIng?.storeId ?? null);
+
+    // Check code collision within store
     if (code) {
       const existing = await prisma.ingredient.findFirst({
         where: {
           code: code.trim().toUpperCase(),
           id: { not: ingredientId },
+          storeId: effectiveStoreId,
         },
       });
 
       if (existing) {
         return NextResponse.json(
-          { success: false, message: `รหัสวัตถุดิบ "${code}" ถูกใช้งานโดยวัตถุดิบอื่นแล้ว` },
+          { success: false, message: `รหัสวัตถุดิบ "${code}" ถูกใช้งานโดยวัตถุดิบอื่นในร้านค้านี้แล้ว` },
           { status: 409 }
         );
       }
     }
 
-    // Check name collision
+    // Check name collision within store
     if (name) {
       const existingName = await prisma.ingredient.findFirst({
         where: {
           name: name.trim(),
           id: { not: ingredientId },
+          storeId: effectiveStoreId,
         },
       });
 
       if (existingName) {
         return NextResponse.json(
-          { success: false, message: `ชื่อวัตถุดิบ "${name.trim()}" ถูกใช้งานโดยวัตถุดิบอื่นแล้ว (รหัส: ${existingName.code}) ไม่สามารถใช้ชื่อซ้ำได้` },
+          { success: false, message: `ชื่อวัตถุดิบ "${name.trim()}" มีอยู่ในร้านค้านี้แล้ว (รหัส: ${existingName.code}) ไม่สามารถใช้ชื่อซ้ำในร้านเดียวกันได้` },
           { status: 409 }
         );
       }

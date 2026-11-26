@@ -62,9 +62,12 @@ export async function GET(req: NextRequest) {
       take: limit,
     });
 
-    // 2. Fetch all active ingredients for creating new requests
+    // 2. Fetch active ingredients with store info
     const rawIngredients = await prisma.ingredient.findMany({
-      where: { status: 'ACTIVE' },
+      where: {
+        status: 'ACTIVE',
+        ...(session.role === 'STAFF' ? { storeId: session.id } : {}),
+      },
       select: {
         id: true,
         code: true,
@@ -74,6 +77,10 @@ export async function GET(req: NextRequest) {
         currentStock: true,
         minStock: true,
         costPerUnit: true,
+        storeId: true,
+        store: {
+          select: { id: true, name: true, username: true },
+        },
       },
       orderBy: [{ category: 'asc' }, { name: 'asc' }],
     });
@@ -108,6 +115,7 @@ export async function GET(req: NextRequest) {
 
     const pendingCount = allRequisitions.filter((r) => r.status === 'PENDING').length;
     const approvedCount = allRequisitions.filter((r) => r.status === 'APPROVED').length;
+    const completedCount = allRequisitions.filter((r) => (r.status as any) === 'COMPLETED').length;
     const rejectedCount = allRequisitions.filter((r) => r.status === 'REJECTED').length;
 
     // Store level low items count
@@ -140,6 +148,7 @@ export async function GET(req: NextRequest) {
       metrics: {
         pendingCount,
         approvedCount,
+        completedCount,
         rejectedCount,
         totalCount: allRequisitions.length,
         storeLowItemsCount,
@@ -205,6 +214,60 @@ export async function POST(req: NextRequest) {
       select: { id: true, name: true, username: true },
     });
 
+    // Resolve ingredients so all requested items belong strictly to the requesting store
+    const resolvedItems: any[] = [];
+    for (const item of validItems) {
+      const ingId = parseInt(item.ingredientId, 10);
+      let targetIng = await prisma.ingredient.findUnique({
+        where: { id: ingId },
+        select: { id: true, name: true, code: true, category: true, unit: true, costPerUnit: true, minStock: true, storeId: true },
+      });
+      if (!targetIng) continue;
+
+      if (targetIng.storeId && targetIng.storeId !== storeId) {
+        let storeIng = await prisma.ingredient.findFirst({
+          where: { name: targetIng.name, storeId },
+        });
+        if (!storeIng) {
+          let finalCode = targetIng.code;
+          const codeExists = await prisma.ingredient.findFirst({
+            where: { code: finalCode, storeId },
+          });
+          if (codeExists) {
+            let counter = 1;
+            finalCode = `ING-${Date.now().toString().slice(-4)}${counter++}`;
+          }
+          storeIng = await prisma.ingredient.create({
+            data: {
+              code: finalCode,
+              name: targetIng.name,
+              category: targetIng.category || 'ทั่วไป',
+              unit: targetIng.unit || 'ชิ้น',
+              currentStock: 0,
+              minStock: targetIng.minStock || 0,
+              costPerUnit: targetIng.costPerUnit,
+              status: 'ACTIVE',
+              storeId,
+            },
+          });
+        }
+        targetIng = storeIng;
+      }
+
+      resolvedItems.push({
+        ingredientId: targetIng.id,
+        requestedQty: parseFloat(item.requestedQty),
+        approvedQty: parseFloat(item.requestedQty),
+      });
+    }
+
+    if (resolvedItems.length === 0) {
+      return NextResponse.json(
+        { success: false, message: 'ไม่พบวัตถุดิบที่ต้องการขอเบิกในระบบ' },
+        { status: 400 }
+      );
+    }
+
     const requisition = await prisma.stockRequisition.create({
       data: {
         requisitionNumber,
@@ -213,11 +276,7 @@ export async function POST(req: NextRequest) {
         status: 'PENDING',
         storeId,
         items: {
-          create: validItems.map((item: any) => ({
-            ingredientId: parseInt(item.ingredientId, 10),
-            requestedQty: parseFloat(item.requestedQty),
-            approvedQty: parseFloat(item.requestedQty), // default approved = requested
-          })),
+          create: resolvedItems,
         },
       },
       include: {
@@ -310,15 +369,15 @@ export async function PUT(req: NextRequest) {
       );
     }
 
-    if (reqRecord.status !== 'PENDING') {
-      return NextResponse.json(
-        { success: false, message: `ใบขอเบิกนี้ดำเนินการไปแล้ว (สถานะ: ${reqRecord.status})` },
-        { status: 400 }
-      );
-    }
-
     // ACTION: REJECT
     if (action === 'REJECT') {
+      if (reqRecord.status === 'COMPLETED') {
+        return NextResponse.json(
+          { success: false, message: 'ใบขอเบิกนี้รับเข้าสต็อกไปแล้ว ไม่สามารถปฏิเสธได้' },
+          { status: 400 }
+        );
+      }
+
       const updated = await prisma.stockRequisition.update({
         where: { id: reqRecord.id },
         data: {
@@ -357,8 +416,15 @@ export async function PUT(req: NextRequest) {
       });
     }
 
-    // ACTION: APPROVE (Fulfill Requisition & Purchase Stock for Store)
+    // ACTION: APPROVE (Step 1: Approve requisition - DOES NOT add stock yet)
     if (action === 'APPROVE') {
+      if (reqRecord.status !== 'PENDING') {
+        return NextResponse.json(
+          { success: false, message: `ใบขอเบิกนี้ดำเนินการไปแล้ว (สถานะ: ${reqRecord.status})` },
+          { status: 400 }
+        );
+      }
+
       // Allow custom approved quantities if passed
       const itemQtyMap = new Map<number, number>();
       if (items && Array.isArray(items)) {
@@ -369,9 +435,7 @@ export async function PUT(req: NextRequest) {
         });
       }
 
-      const destinationLabel = `อนุมัติซื้อเข้าสต็อกร้าน: ${reqRecord.store.name} (@${reqRecord.store.username})`;
-
-      // Execute in atomic transaction
+      // Execute in atomic transaction (DO NOT increment stock yet)
       const result = await prisma.$transaction(async (tx) => {
         // 1. Update items approvedQty
         for (const item of reqRecord.items) {
@@ -383,36 +447,9 @@ export async function PUT(req: NextRequest) {
             where: { id: item.id },
             data: { approvedQty },
           });
-
-          if (approvedQty > 0) {
-            // 2. Increment ingredient stock in database
-            const updatedIng = await tx.ingredient.update({
-              where: { id: item.ingredientId },
-              data: {
-                currentStock: { increment: approvedQty },
-              },
-            });
-
-            // 3. Record StockTransaction (PURCHASE_IN directly for this store)
-            const txNumber = `TX-REQ-${reqRecord.requisitionNumber}-${updatedIng.code}-${Date.now().toString().slice(-4)}`;
-            await tx.stockTransaction.create({
-              data: {
-                transactionNumber: txNumber,
-                ingredientId: item.ingredientId,
-                type: TransactionType.PURCHASE_IN,
-                quantityIn: approvedQty,
-                quantityOut: 0,
-                balanceAfter: updatedIng.currentStock,
-                refType: 'PURCHASE_APPROVAL',
-                refId: reqRecord.requisitionNumber,
-                note: `${destinationLabel} • ตามใบขอเบิกซื้อ ${reqRecord.requisitionNumber}${reqRecord.reason ? ' (' + reqRecord.reason + ')' : ''} [STORE_ID:${reqRecord.storeId}]`,
-                createdById: reqRecord.storeId,
-              },
-            });
-          }
         }
 
-        // 4. Mark requisition as APPROVED
+        // 2. Mark requisition as APPROVED (awaiting actual stock-in)
         const approvedRecord = await tx.stockRequisition.update({
           where: { id: reqRecord.id },
           data: {
@@ -437,8 +474,124 @@ export async function PUT(req: NextRequest) {
             category: 'INVENTORY',
             type: 'STOCK_REQUISITION_APPROVED',
             severity: 'INFO',
-            title: `ใบขอเบิกซื้อ ${reqRecord.requisitionNumber} ได้รับการอนุมัติแล้ว`,
-            description: `ผู้ดูแลระบบได้อนุมัติงบซื้อและเพิ่มสต็อกเข้าหน้าร้าน ${reqRecord.store.name} เรียบร้อยแล้ว`,
+            title: `ใบขอซื้อ ${reqRecord.requisitionNumber} ได้รับการอนุมัติแล้ว`,
+            description: `ผู้ดูแลระบบได้อนุมัติงบซื้อแล้ว กำลังดำเนินการจัดซื้อ/รอรับเข้าสต็อก`,
+            actionUrl: `/staff/stock-requests`,
+            actionLabel: 'ดูรายการ',
+            storeId: reqRecord.storeId,
+            storeName: reqRecord.store.name,
+            actorId: session.id,
+            actorName: session.name,
+          },
+        });
+      } catch (e) {
+        console.warn('Failed to notify staff:', e);
+      }
+
+      return NextResponse.json({
+        success: true,
+        message: `อนุมัติคำขอซื้อเลขที่ ${reqRecord.requisitionNumber} เรียบร้อยแล้ว (สถานะ: อนุมัติแล้ว รอรับสินค้าเข้าสต็อก)`,
+        requisition: result,
+      });
+    }
+
+    // ACTION: RECEIVE (Step 2: Confirm actual purchased stock-in, can adjust quantities/costs)
+    if (action === 'RECEIVE') {
+      if (reqRecord.status === 'COMPLETED') {
+        return NextResponse.json(
+          { success: false, message: 'ใบขอซื้อนี้ได้รับเข้าสต็อกเรียบร้อยแล้ว' },
+          { status: 400 }
+        );
+      }
+
+      const { receiveNote } = body;
+      const itemMap = new Map<number, { receivedQty: number; costPerUnit?: number }>();
+      if (items && Array.isArray(items)) {
+        items.forEach((it: any) => {
+          if (it.id && !isNaN(parseFloat(it.receivedQty ?? it.approvedQty))) {
+            itemMap.set(parseInt(it.id, 10), {
+              receivedQty: Math.max(0, parseFloat(it.receivedQty ?? it.approvedQty)),
+              costPerUnit: it.costPerUnit !== undefined && !isNaN(parseFloat(it.costPerUnit)) ? parseFloat(it.costPerUnit) : undefined,
+            });
+          }
+        });
+      }
+
+      const destinationLabel = `รับสินค้าเข้าสต็อกร้าน: ${reqRecord.store.name} (@${reqRecord.store.username})`;
+
+      const result = await prisma.$transaction(async (tx) => {
+        for (const item of reqRecord.items) {
+          const itemData = itemMap.get(item.id);
+          const receivedQty = itemData ? itemData.receivedQty : Number(item.approvedQty ?? item.requestedQty);
+          const costPerUnit = itemData?.costPerUnit;
+
+          // Update item's approvedQty to the actual received quantity
+          await tx.stockRequisitionItem.update({
+            where: { id: item.id },
+            data: { approvedQty: receivedQty },
+          });
+
+          if (receivedQty > 0) {
+            // Update ingredient stock and costPerUnit if modified
+            const updatedIng = await tx.ingredient.update({
+              where: { id: item.ingredientId },
+              data: {
+                currentStock: { increment: receivedQty },
+                ...(costPerUnit !== undefined && costPerUnit > 0 ? { costPerUnit } : {}),
+              },
+            });
+
+            // Create StockTransaction (PURCHASE_IN directly for this store)
+            const txNumber = `TX-REQ-${reqRecord.requisitionNumber}-${updatedIng.code}-${Date.now().toString().slice(-4)}`;
+            const noteText = `${destinationLabel} • ตามใบขอซื้อ ${reqRecord.requisitionNumber} (ขอ: ${Number(item.requestedQty)}, รับจริง: ${receivedQty} ${item.ingredient.unit})${receiveNote ? ' [หมายเหตุ: ' + receiveNote + ']' : ''} [STORE_ID:${reqRecord.storeId}]`;
+
+            await tx.stockTransaction.create({
+              data: {
+                transactionNumber: txNumber,
+                ingredientId: item.ingredientId,
+                type: TransactionType.PURCHASE_IN,
+                quantityIn: receivedQty,
+                quantityOut: 0,
+                balanceAfter: updatedIng.currentStock,
+                refType: 'PURCHASE_APPROVAL',
+                refId: reqRecord.requisitionNumber,
+                note: noteText,
+                createdById: reqRecord.storeId,
+              },
+            });
+          }
+        }
+
+        // Mark requisition as COMPLETED
+        const completedRecord = await tx.stockRequisition.update({
+          where: { id: reqRecord.id },
+          data: {
+            status: 'COMPLETED' as any,
+            approvedById: reqRecord.approvedById || session.id,
+            approvedAt: reqRecord.approvedAt || new Date(),
+            note: receiveNote
+              ? (reqRecord.note ? `${reqRecord.note} | บันทึกรับเข้า: ${receiveNote}` : `บันทึกรับเข้า: ${receiveNote}`)
+              : reqRecord.note,
+          },
+          include: {
+            items: { include: { ingredient: true } },
+            store: true,
+            approvedBy: true,
+          },
+        });
+
+        return completedRecord;
+      });
+
+      // Notify Staff
+      try {
+        await prisma.systemNotification.create({
+          data: {
+            category: 'INVENTORY',
+            type: 'STOCK_REQUISITION_APPROVED',
+            severity: 'INFO',
+            title: `บันทึกรับวัตถุดิบเข้าสต็อกแล้ว (${reqRecord.requisitionNumber})`,
+            description: `รับวัตถุดิบเข้าสต็อกร้าน "${reqRecord.store.name}" เรียบร้อยแล้ว พร้อมสำหรับขายหน้าร้าน`,
             actionUrl: `/staff/stock-requests`,
             actionLabel: 'ตรวจเช็คสต็อก',
             storeId: reqRecord.storeId,
@@ -453,13 +606,13 @@ export async function PUT(req: NextRequest) {
 
       return NextResponse.json({
         success: true,
-        message: `อนุมัติเบิกซื้อและเพิ่มสต็อกเข้าหน้าร้าน "${reqRecord.store.name}" เรียบร้อยแล้ว`,
+        message: `บันทึกรับสินค้าเข้าสต็อกร้าน "${reqRecord.store.name}" เรียบร้อยแล้ว`,
         requisition: result,
       });
     }
 
     return NextResponse.json(
-      { success: false, message: 'การดำเนินการไม่ถูกต้อง (action ต้องเป็น APPROVE หรือ REJECT)' },
+      { success: false, message: 'การดำเนินการไม่ถูกต้อง (action ต้องเป็น APPROVE, RECEIVE หรือ REJECT)' },
       { status: 400 }
     );
   } catch (error: any) {

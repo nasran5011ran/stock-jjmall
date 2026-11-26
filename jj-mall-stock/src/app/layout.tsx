@@ -12,8 +12,18 @@ const promptFont = Prompt({
 });
 
 export const metadata: Metadata = {
-  title: "JJ Mall - Inventory & Stock Management System",
+  title: "JJ Mall POS & Stock Management System",
   description: "ระบบจัดการสต็อกสินค้าและระบบขายสินค้าแบบครบวงจร บริษัท JJ Mall",
+  manifest: "/manifest.json",
+  icons: {
+    icon: [
+      { url: "/images/coffee-logo.png", type: "image/png" },
+      { url: "/icon.png", type: "image/png" },
+      { url: "/favicon.ico", type: "image/x-icon" },
+    ],
+    shortcut: "/images/coffee-logo.png",
+    apple: "/images/coffee-logo.png",
+  },
 };
 
 export default function RootLayout({

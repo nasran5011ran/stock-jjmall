@@ -6,6 +6,7 @@ import useSWR, { useSWRConfig } from 'swr';
 import { useAuth } from '@/context/auth-context';
 import { confirmDeleteAlert, showSuccessAlert, showErrorAlert } from '@/lib/sweetalert';
 import Pagination from '@/components/Pagination';
+import SearchableSelect from '@/components/ui/searchable-select';
 import AutocompleteSuggest from '@/components/ui/autocomplete-suggest';
 import {
   Package,
@@ -30,6 +31,7 @@ import {
   Layers,
   Calculator,
   ChevronDown,
+  ExternalLink,
 } from 'lucide-react';
 
 const PRESET_UNITS = [
@@ -90,6 +92,33 @@ interface ProductItem {
   } | null;
 }
 
+function ProductThumbnail({ src, alt }: { src?: string | null; alt: string }) {
+  const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    setHasError(false);
+  }, [src]);
+
+  if (!src || hasError) {
+    return (
+      <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 mx-auto">
+        <Coffee className="w-5 h-5 text-slate-300" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-12 h-12 rounded-xl overflow-hidden border border-slate-200 shadow-2xs bg-slate-50 mx-auto flex items-center justify-center">
+      <img
+        src={src}
+        alt={alt}
+        className="w-full h-full object-cover"
+        onError={() => setHasError(true)}
+      />
+    </div>
+  );
+}
+
 export default function ProductsPage() {
   const { user: currentUser, isAdmin } = useAuth();
   const { mutate: globalMutate } = useSWRConfig();
@@ -127,6 +156,7 @@ export default function ProductsPage() {
   const [editingProduct, setEditingProduct] = useState<ProductItem | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -154,9 +184,17 @@ export default function ProductsPage() {
   }, [modalOpen, recipeModalProduct, editRecipeProduct]);
 
   const currentRecipeStore = useMemo(() => {
-    if (!recipeStoreId) return null;
-    return staffStores.find((s) => s.id === recipeStoreId) || null;
-  }, [recipeStoreId, staffStores]);
+    const storeId = editRecipeProduct?.storeId || editRecipeProduct?.store?.id || recipeStoreId;
+    if (!storeId) return null;
+    return staffStores.find((s) => s.id === storeId) || editRecipeProduct?.store || null;
+  }, [recipeStoreId, editRecipeProduct, staffStores]);
+
+  // Strictly filter ingredients to ONLY the store of this product
+  const storeAvailableIngredients = useMemo(() => {
+    const storeId = editRecipeProduct?.storeId || editRecipeProduct?.store?.id || recipeStoreId;
+    if (!storeId) return allIngredients;
+    return allIngredients.filter((ing: any) => Number(ing.storeId) === Number(storeId));
+  }, [allIngredients, editRecipeProduct, recipeStoreId]);
 
   const recipeStoreBalancesMap = useMemo(() => {
     const map = new Map<number, { expectedStock: number; hasStockHistory: boolean; warehouseStock: number }>();
@@ -227,7 +265,7 @@ export default function ProductsPage() {
   const openRecipeEditor = (product: ProductItem) => {
     setRecipeModalProduct(null);
     setEditRecipeProduct(product);
-    const targetStoreId = (selectedStore && selectedStore !== 'ALL' ? Number(selectedStore) : null) || product.storeId || product.store?.id || (staffStores[0]?.id || null);
+    const targetStoreId = product.storeId || product.store?.id || (selectedStore && selectedStore !== 'ALL' ? Number(selectedStore) : null) || (staffStores[0]?.id || null);
     setRecipeStoreId(targetStoreId);
     setRecipeDescription(product.recipe?.description || '');
     setRecipeUpdateCost(true);
@@ -328,15 +366,15 @@ export default function ProductsPage() {
   const previewBOMCost = useMemo(() => {
     return recipeItems.reduce((sum, item) => {
       if (!item.quantity) return sum;
-      let ing = item.ingredientId ? allIngredients.find((i: any) => i.id.toString() === item.ingredientId) : null;
+      let ing = item.ingredientId ? storeAvailableIngredients.find((i: any) => i.id.toString() === item.ingredientId) : null;
       if (!ing && item.customName) {
-        ing = allIngredients.find((i: any) => i.name.trim().toLowerCase() === item.customName!.trim().toLowerCase());
+        ing = storeAvailableIngredients.find((i: any) => i.name.trim().toLowerCase() === item.customName!.trim().toLowerCase());
       }
       const cost = Number(ing?.costPerUnit || 0);
       const qty = Number(item.quantity || 0);
       return sum + qty * cost;
     }, 0);
-  }, [recipeItems, allIngredients]);
+  }, [recipeItems, storeAvailableIngredients]);
 
   const handleSaveRecipe = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -359,6 +397,26 @@ export default function ProductsPage() {
     if (invalidQtyItem) {
       setRecipeError('กรุณาระบุปริมาณที่ใช้ให้ถูกต้อง (มากกว่า 0)');
       return;
+    }
+
+    // ตรวจสอบว่าวัตถุดิบทุกแถวต้องเป็นวัตถุดิบที่มีในร้านนี้เท่านั้น
+    const targetStoreId = editRecipeProduct.storeId || editRecipeProduct.store?.id || recipeStoreId;
+    for (const it of filledItems) {
+      if (!it.ingredientId) {
+        const errorMsg = `วัตถุดิบ "${it.customName || 'ไม่ระบุ'}" ไม่มีในร้านนี้ กรุณาเลือกวัตถุดิบที่มีอยู่ในร้านนี้เท่านั้น`;
+        setRecipeError(errorMsg);
+        await showErrorAlert('ไม่สามารถบันทึกได้', errorMsg);
+        return;
+      }
+      const ing = allIngredients.find((i: any) => i.id.toString() === it.ingredientId);
+      if (ing && ing.storeId && targetStoreId && Number(ing.storeId) !== Number(targetStoreId)) {
+        const prodStoreName = editRecipeProduct.store?.name || staffStores.find((s) => s.id === targetStoreId)?.name || `ร้านรหัส ${targetStoreId}`;
+        const ingStoreName = ing.store?.name || staffStores.find((s) => s.id === ing.storeId)?.name || `ร้านรหัส ${ing.storeId}`;
+        const errorMsg = `วัตถุดิบ "${ing.name}" สังกัดร้าน "${ingStoreName}" ไม่ตรงกับสินค้าซึ่งสังกัดร้าน "${prodStoreName}" กรุณาเลือกเฉพาะวัตถุดิบของร้าน "${prodStoreName}"`;
+        setRecipeError(errorMsg);
+        await showErrorAlert('ร้านวัตถุดิบไม่ตรงกับร้านของสินค้า', errorMsg);
+        return;
+      }
     }
 
     setRecipeSubmitting(true);
@@ -469,6 +527,10 @@ export default function ProductsPage() {
       return;
     }
 
+    // Instant local preview
+    const objectUrl = URL.createObjectURL(file);
+    setImagePreviewUrl(objectUrl);
+
     try {
       setUploadingImage(true);
       const fd = new FormData();
@@ -485,8 +547,10 @@ export default function ProductsPage() {
       }
 
       setFormData((prev) => ({ ...prev, image: data.url }));
+      setImagePreviewUrl(null);
     } catch (err: any) {
       alert(err.message || 'เกิดข้อผิดพลาดในการอัปโหลดรูปภาพ');
+      setImagePreviewUrl(null);
     } finally {
       setUploadingImage(false);
       e.target.value = '';
@@ -572,6 +636,7 @@ export default function ProductsPage() {
 
   const openAddModal = () => {
     setEditingProduct(null);
+    setImagePreviewUrl(null);
     setFormData({
       code: `PRD-${Math.floor(100 + Math.random() * 900)}`,
       name: '',
@@ -590,6 +655,7 @@ export default function ProductsPage() {
 
   const openEditModal = (p: ProductItem) => {
     setEditingProduct(p);
+    setImagePreviewUrl(null);
     setFormData({
       code: p.code,
       name: p.name,
@@ -793,58 +859,7 @@ export default function ProductsPage() {
           </div>
         </div>
 
-        {/* Store Tabs Bar */}
-        <div className="flex">
-          <div className="w-fit max-w-full inline-flex items-center gap-1.5 p-1.5 bg-slate-100/90 rounded-2xl overflow-x-auto border border-slate-200">
-            <button
-              type="button"
-              onClick={() => setSelectedStore('ALL')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
-                selectedStore === 'ALL'
-                  ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-              }`}
-            >
-              <Store className="w-3.5 h-3.5" />
-              ร้านค้าทั้งหมด ({products.length})
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSelectedStore('CENTRAL')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
-                selectedStore === 'CENTRAL'
-                  ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-              }`}
-            >
-              <Store className="w-3.5 h-3.5" />
-              เมนูใช้ทุกร้าน ({products.filter((p) => !p.storeId).length})
-            </button>
-
-            {staffStores.map((st) => {
-              const count = products.filter((p) => p.storeId === st.id || !p.storeId).length;
-              const isSelected = selectedStore === String(st.id);
-              return (
-                <button
-                  key={st.id}
-                  type="button"
-                  onClick={() => setSelectedStore(String(st.id))}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
-                    isSelected
-                      ? 'bg-emerald-600 text-white shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                  }`}
-                >
-                  <Store className="w-3.5 h-3.5" />
-                  {st.name} ({count})
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Search & Filter Controls (Instant Client-side) */}
+        {/* Search & Filter Controls (Instant Client-side with 1-Box Searchable Store & Category Dropdowns) */}
         <div className="bg-white p-3.5 sm:p-4 rounded-3xl border border-slate-200 shadow-2xs flex flex-col md:flex-row items-center justify-between gap-3">
           {/* Search Input */}
           <div className="relative w-full md:w-96">
@@ -860,34 +875,42 @@ export default function ProductsPage() {
 
           {/* Filters */}
           <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
-            {/* Store Filter */}
-            <select
+            {/* Store Filter (Searchable 1-Box Dropdown) */}
+            <SearchableSelect
+              icon="store"
+              defaultValue="ALL"
+              searchPlaceholder="ค้นหาร้านค้า..."
               value={selectedStore}
-              onChange={(e) => setSelectedStore(e.target.value)}
-              className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-emerald-50/50 text-emerald-900 font-bold focus:outline-none cursor-pointer flex-1 md:flex-initial"
-            >
-              <option value="ALL">ร้านค้าทั้งหมด ({staffStores.length + 1})</option>
-              <option value="CENTRAL">เมนูใช้ทุกร้าน (ทุกร้านค้า)</option>
-              {staffStores.map((st) => (
-                <option key={st.id} value={st.id}>
-                  {st.name}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setSelectedStore(val)}
+              options={[
+                { value: 'ALL', label: 'ร้านค้าทั้งหมด', count: products.length },
+                { value: 'CENTRAL', label: 'เมนูใช้ทุกร้าน', count: products.filter((p) => !p.storeId).length },
+                ...staffStores.map((st) => ({
+                  value: String(st.id),
+                  label: st.name,
+                  count: products.filter((p) => p.storeId === st.id || !p.storeId).length,
+                })),
+              ]}
+              className="flex-1 md:w-60"
+            />
 
-            {/* Category Filter */}
-            <select
+            {/* Category Filter (Searchable 1-Box Dropdown) */}
+            <SearchableSelect
+              icon="category"
+              defaultValue="ALL"
+              searchPlaceholder="ค้นหาหมวดหมู่..."
               value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
-              className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/50 text-slate-700 font-medium focus:outline-none cursor-pointer flex-1 md:flex-initial"
-            >
-              <option value="ALL">ทุกหมวดหมู่ ({categories.length})</option>
-              {categories.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setSelectedCategory(val)}
+              options={[
+                { value: 'ALL', label: 'ทุกหมวดหมู่', count: categories.length },
+                ...categories.map((cat) => ({
+                  value: cat,
+                  label: cat,
+                  count: products.filter((p) => p.category === cat).length,
+                })),
+              ]}
+              className="flex-1 md:w-52"
+            />
 
             {/* Status Filter */}
             <select
@@ -975,19 +998,7 @@ export default function ProductsPage() {
 
                         {/* Product Image Thumbnail */}
                         <td className="py-2.5 px-4 text-center">
-                          {p.image ? (
-                            <div className="w-12 h-12 rounded-xl overflow-hidden border border-slate-200 shadow-2xs bg-slate-50 mx-auto flex items-center justify-center">
-                              <img
-                                src={p.image}
-                                alt={p.name}
-                                className="w-full h-full object-cover"
-                              />
-                            </div>
-                          ) : (
-                            <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 mx-auto">
-                              <Coffee className="w-5 h-5 text-slate-300" />
-                            </div>
-                          )}
+                          <ProductThumbnail src={p.image} alt={p.name} />
                         </td>
 
                         {/* Code */}
@@ -1179,10 +1190,13 @@ export default function ProductsPage() {
                         <ImageIcon className="w-3.5 h-3.5 text-emerald-600" />
                         <span>รูปภาพสินค้า / เมนู</span>
                       </span>
-                      {formData.image && (
+                      {(formData.image || imagePreviewUrl) && (
                         <button
                           type="button"
-                          onClick={() => setFormData({ ...formData, image: '' })}
+                          onClick={() => {
+                            setFormData({ ...formData, image: '' });
+                            setImagePreviewUrl(null);
+                          }}
                           className="text-[10px] text-red-500 hover:underline font-bold cursor-pointer"
                         >
                           ลบรูปภาพ
@@ -1190,13 +1204,19 @@ export default function ProductsPage() {
                       )}
                     </label>
 
-                    {formData.image ? (
+                    {(imagePreviewUrl || formData.image) ? (
                       <div className="relative group w-full h-36 rounded-2xl overflow-hidden border-2 border-emerald-500/30 bg-slate-50 flex items-center justify-center">
                         <img
-                          src={formData.image}
+                          src={imagePreviewUrl || formData.image}
                           alt="Product preview"
                           className="w-full h-full object-contain p-2"
                         />
+                        {uploadingImage && (
+                          <div className="absolute inset-0 bg-slate-900/50 flex flex-col items-center justify-center text-white text-xs font-bold gap-2 backdrop-blur-xs">
+                            <div className="w-6 h-6 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                            <span>กำลังอัปโหลดรูปภาพ...</span>
+                          </div>
+                        )}
                         <label className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2 cursor-pointer text-white text-xs font-bold">
                           <Upload className="w-4 h-4" />
                           <span>เปลี่ยนรูปภาพ</span>
@@ -1236,7 +1256,7 @@ export default function ProductsPage() {
                             </div>
                             <div>
                               <span className="text-xs font-bold text-slate-800">อัปโหลดรูปภาพ</span>
-                              <p className="text-[10px] text-slate-400 mt-0.5">JPG, PNG, WEBP (สูงสุด 5MB)</p>
+                              <p className="text-[10px] text-slate-400 mt-0.5">JPG, PNG, WEBP, GIF (สูงสุด 10MB)</p>
                             </div>
                           </div>
                         )}
@@ -1250,14 +1270,14 @@ export default function ProductsPage() {
                       ร้านค้าเจ้าของเมนู
                     </label>
                     <select
-                      value={formData.storeId}
+                      value={String(formData.storeId || '')}
                       onChange={(e) => setFormData({ ...formData, storeId: e.target.value })}
-                      className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white font-medium"
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white cursor-pointer font-medium"
                     >
                       <option value="">ทุกร้านค้า (แสดงผลทุกร้าน)</option>
                       {staffStores.map((st) => (
                         <option key={st.id} value={st.id}>
-                          {st.name}
+                          🏪 {st.name} (@{st.username})
                         </option>
                       ))}
                     </select>
@@ -1412,54 +1432,58 @@ export default function ProductsPage() {
       {/* Recipe Quick View Modal */}
       {recipeModalProduct && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2">
-                <ChefHat className="w-5 h-5 text-emerald-600" />
+          <div className="bg-white rounded-3xl max-w-xl sm:max-w-2xl w-full p-6 sm:p-7 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold shadow-xs">
+                  <ChefHat className="w-5 h-5 text-emerald-600" />
+                </div>
                 <div>
                   <h3 className="text-base font-bold text-slate-800">
                     สูตรการผลิต (BOM)
                   </h3>
                   <p className="text-xs text-slate-500">
-                    สำหรับสินค้า: <strong className="text-emerald-700">{recipeModalProduct.name}</strong>
+                    สำหรับสินค้า: <strong className="text-emerald-700 font-bold">{recipeModalProduct.name}</strong>
                   </p>
                 </div>
               </div>
               <button
                 onClick={() => setRecipeModalProduct(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="mt-4 space-y-2">
-              <p className="text-xs text-slate-500">
-                เมื่อขายสินค้า 1 {recipeModalProduct.unit} ระบบจะตัดวัตถุดิบดังนี้:
+            <div className="mt-4 space-y-2.5">
+              <p className="text-xs text-slate-500 font-medium">
+                เมื่อขายสินค้า 1 {recipeModalProduct.unit || 'ชิ้น'} ระบบจะตัดวัตถุดิบดังนี้:
               </p>
-              <div className="divide-y divide-slate-100 border border-slate-100 rounded-2xl overflow-hidden">
+              <div className="divide-y divide-slate-100 border border-slate-200/80 rounded-2xl overflow-hidden shadow-2xs">
                 {recipeModalProduct.recipe?.items?.map((item, idx) => {
                   const targetStoreId = (selectedStore && selectedStore !== 'ALL' ? Number(selectedStore) : null) || recipeModalProduct.storeId || recipeModalProduct.store?.id || (staffStores[0]?.id || null);
                   const storeList = (targetStoreId && ingredientsData?.storeBalances?.[targetStoreId]) || [];
                   const storeItem = storeList.find((b: any) => b.ingredientId === item.ingredient.id);
                   const inStoreStock = storeItem ? Number(storeItem.expectedStock) : 0;
-                  const storeObj = staffStores.find((s) => s.id === targetStoreId);
 
                   return (
-                    <div key={item.id} className="p-3 flex items-center justify-between text-xs bg-slate-50/50">
-                      <div className="flex items-center gap-2">
-                        <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px] flex items-center justify-center">
+                    <div key={item.id} className="p-3.5 flex items-center justify-between text-xs bg-slate-50/50 hover:bg-slate-50 transition-colors">
+                      <div className="flex items-center gap-3">
+                        <span className="w-6 h-6 rounded-full bg-emerald-100 text-emerald-800 font-bold text-xs flex items-center justify-center shrink-0">
                           {idx + 1}
                         </span>
                         <div>
-                          <div className="font-bold text-slate-800">{item.ingredient.name}</div>
-                          <div className="text-[10px] text-emerald-700 font-semibold">
-                            คงเหลือ: {inStoreStock.toLocaleString()} {item.unit || item.ingredient.unit}
+                          <div className="font-bold text-slate-800 text-sm">{item.ingredient.name}</div>
+                          <div className="text-[11px] text-emerald-700 font-medium flex items-center gap-1.5 mt-0.5">
+                            <span>คงเหลือในร้าน:</span>
+                            <strong className="font-mono font-bold">{inStoreStock.toLocaleString('th-TH', { maximumFractionDigits: 2 })}</strong>
+                            <span>{item.unit || item.ingredient.unit}</span>
                           </div>
                         </div>
                       </div>
-                      <div className="font-black text-slate-700">
-                        {item.quantity} <span className="font-normal text-slate-500">{item.unit}</span>
+                      <div className="text-right">
+                        <span className="font-mono font-black text-sm text-slate-800">{item.quantity}</span>{' '}
+                        <span className="text-xs text-slate-500 font-medium">{item.unit}</span>
                       </div>
                     </div>
                   );
@@ -1467,19 +1491,29 @@ export default function ProductsPage() {
               </div>
             </div>
 
-            <div className="pt-4 border-t border-slate-100 mt-4 flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => openRecipeEditor(recipeModalProduct)}
-                className="text-xs font-bold text-emerald-600 hover:text-emerald-700 hover:underline flex items-center gap-1.5 cursor-pointer"
-              >
-                <Edit2 className="w-3.5 h-3.5" />
-                <span>แก้ไขสูตรสินค้านี้</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+            <div className="pt-4 border-t border-slate-100 mt-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => openRecipeEditor(recipeModalProduct)}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold border border-emerald-200 flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
+                >
+                  <Edit2 className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>แก้ไขสูตรสินค้านี้</span>
+                  <ArrowRight className="w-3.5 h-3.5 text-emerald-600" />
+                </button>
+                <span className="hidden sm:inline text-slate-300">•</span>
+                <Link
+                  href={`/admin/recipes?productId=${recipeModalProduct.id}&returnUrl=/admin/products`}
+                  className="px-3 py-2 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 hover:bg-slate-100 flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <ChefHat className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>เปิดหน้าระบบสูตร BOM เต็มรูปแบบ</span>
+                </Link>
+              </div>
               <button
                 onClick={() => setRecipeModalProduct(null)}
-                className="px-4 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-colors cursor-pointer ml-auto"
               >
                 ปิด
               </button>
@@ -1507,14 +1541,24 @@ export default function ProductsPage() {
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setEditRecipeProduct(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
-                title="ปิดหน้าต่าง"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                <Link
+                  href={`/admin/recipes?productId=${editRecipeProduct.id}&returnUrl=/admin/products`}
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                  title="เปิดหน้าจัดการสูตรสินค้าฉบับเต็ม (BOM)"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-emerald-600" />
+                  <span className="hidden sm:inline">เปิดหน้าสูตรฉบับเต็ม (BOM)</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setEditRecipeProduct(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  title="ปิดหน้าต่าง"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             {/* Error Message */}
@@ -1544,21 +1588,13 @@ export default function ProductsPage() {
                 </div>
 
                 <div className="flex items-center gap-3">
-                  {/* Store Badge (Read-only, matches product's store or ทุกร้านค้า) */}
+                  {/* Store Badge (Read-only, strictly matches product's store) */}
                   <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-emerald-300 text-xs font-semibold text-emerald-800 shadow-2xs">
-                    {editRecipeProduct.store ? (
-                      <>
-                        <Store className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span className="text-slate-500 font-normal">ร้านค้า:</span>
-                        <span className="font-bold text-emerald-900">{editRecipeProduct.store.name}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Store className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                        <span className="text-slate-500 font-normal">ร้านค้า:</span>
-                        <span className="font-bold text-blue-800">ทุกร้านค้า</span>
-                      </>
-                    )}
+                    <Store className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="text-slate-500 font-normal">ร้านค้า:</span>
+                    <span className="font-bold text-emerald-900">
+                      {currentRecipeStore?.name || editRecipeProduct.store?.name || 'ไม่ระบุร้าน'}
+                    </span>
                   </div>
 
                   <div className="text-right">
@@ -1569,6 +1605,30 @@ export default function ProductsPage() {
                   </div>
                 </div>
               </div>
+
+              {/* Store Has No Ingredients Warning Banner */}
+              {storeAvailableIngredients.length === 0 && (
+                <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in">
+                  <div className="flex items-center gap-2.5">
+                    <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
+                    <div>
+                      <div className="font-bold text-amber-900">
+                        ร้าน "{currentRecipeStore?.name || editRecipeProduct.store?.name || 'นี้'}" ยังไม่มีรายการวัตถุดิบในระบบ
+                      </div>
+                      <div className="text-[11px] text-amber-700 mt-0.5">
+                        ระบบแยกสต็อกวัตถุดิบตามสาขาร้านค้า กรุณาเพิ่มวัตถุดิบให้ร้านนี้ก่อนกำหนดสูตร
+                      </div>
+                    </div>
+                  </div>
+                  <Link
+                    href={`/admin/ingredients?storeId=${editRecipeProduct.storeId || editRecipeProduct.store?.id || ''}`}
+                    className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 active:scale-95 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all shrink-0 cursor-pointer"
+                  >
+                    <span>+ เพิ่มวัตถุดิบเข้าร้านนี้</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+              )}
 
               {/* Description */}
               <div>
@@ -1627,7 +1687,7 @@ export default function ProductsPage() {
                   className="space-y-2.5 overflow-visible"
                 >
                   {recipeItems.map((item, idx) => {
-                    const selectedIng = allIngredients.find(
+                    const selectedIng = storeAvailableIngredients.find(
                       (i: any) => (item.ingredientId && i.id.toString() === item.ingredientId) ||
                                   (item.customName && i.name.trim().toLowerCase() === item.customName.trim().toLowerCase())
                     );
@@ -1653,7 +1713,7 @@ export default function ProductsPage() {
                     const inStoreStock = selectedIng ? getRecipeIngredientStock(selectedIng) : 0;
                     const effectiveQty = isDuplicateOfEarlier ? combinedQty : currentQty;
                     const newStock = Number((inStoreStock - effectiveQty).toFixed(4));
-                    const isOverStock = Boolean(selectedIng && inStoreStock > 0 && effectiveQty > inStoreStock);
+                    const isOverStock = Boolean(selectedIng && effectiveQty > inStoreStock);
 
                     return (
                       <div
@@ -1663,7 +1723,7 @@ export default function ProductsPage() {
                           activeRecipeSearchIdx === idx ? 'z-50 ring-2 ring-emerald-500/30' : 'z-0'
                         } ${
                           isOverStock
-                            ? 'border-red-500 ring-2 ring-red-500/20 bg-red-50/30'
+                            ? 'border-amber-400 ring-2 ring-amber-400/20 bg-amber-50/20'
                             : highlightRowIdx === idx
                             ? 'border-emerald-500 ring-2 ring-emerald-500/20 bg-emerald-50/20'
                             : isDuplicateOfEarlier
@@ -1691,7 +1751,7 @@ export default function ProductsPage() {
                                 title={displayName}
                                 onChange={(e) => {
                                   const val = e.target.value;
-                                  const exactMatch = allIngredients.find(
+                                  const exactMatch = storeAvailableIngredients.find(
                                     (ing: any) =>
                                       ing.name.trim().toLowerCase() === val.trim().toLowerCase() ||
                                       ing.code.trim().toLowerCase() === val.trim().toLowerCase()
@@ -1722,7 +1782,11 @@ export default function ProductsPage() {
                                   setActiveRecipeSearchIdx(idx);
                                 }}
                                 onFocus={() => setActiveRecipeSearchIdx(idx)}
-                                placeholder="พิมพ์ชื่อวัตถุดิบ หรือคลิกเลือกจากระบบ..."
+                                placeholder={
+                                  storeAvailableIngredients.length === 0
+                                    ? "ร้านนี้ยังไม่มีวัตถุดิบในระบบ..."
+                                    : "พิมพ์ชื่อ หรือคลิกเลือกวัตถุดิบของร้าน..."
+                                }
                                 className={`w-full pl-8 pr-14 py-2 text-xs rounded-xl border font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 ${
                                   isDuplicateOfEarlier
                                     ? 'border-amber-400 bg-amber-50/30 focus:ring-amber-500/30'
@@ -1752,85 +1816,42 @@ export default function ProductsPage() {
                                   type="button"
                                   onClick={() => setActiveRecipeSearchIdx(activeRecipeSearchIdx === idx ? null : idx)}
                                   className="text-slate-400 hover:text-slate-600 p-0.5 rounded cursor-pointer"
-                                  title="แสดงรายการวัตถุดิบในระบบ"
+                                  title="แสดงรายการวัตถุดิบในร้าน"
                                 >
                                   <ChevronDown className="w-3.5 h-3.5" />
                                 </button>
                               </div>
                             </div>
 
-                            {/* Status Indicator: Only show tag when creating new custom ingredient */}
+                            {/* Status Indicator: Warning if custom typed name does not exist in store */}
                             {!selectedIng && item.customName && item.customName.trim() ? (
                               <div className="flex items-center gap-1.5 mt-1">
-                                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
-                                  <Sparkles className="w-3 h-3 text-blue-600" />
-                                  <span>วัตถุดิบใหม่: &ldquo;{item.customName.trim()}&rdquo;</span>
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+                                  <AlertCircle className="w-3 h-3 text-amber-600" />
+                                  <span>ไม่มีวัตถุดิบนี้ในร้าน "{currentRecipeStore?.name || editRecipeProduct.store?.name}" กรุณาคลิกเลือกจากรายการ</span>
                                 </span>
-                                <select
-                                  value={item.unit || 'กรัม'}
-                                  onChange={(e) => updateRecipeRow(idx, 'unit', e.target.value)}
-                                  className="text-[10px] font-bold bg-white border border-slate-300 rounded px-1.5 py-0.5 text-slate-700 focus:outline-none"
-                                >
-                                  {PRESET_UNITS.map((u) => (
-                                    <option key={u} value={u}>หน่วย: {u}</option>
-                                  ))}
-                                </select>
                               </div>
                             ) : null}
 
-                            {/* Dropdown Suggestions Popover */}
+                            {/* Dropdown Suggestions Popover (Filtered strictly to this store) */}
                             {activeRecipeSearchIdx === idx && (() => {
                               const q = (item.customName || '').trim().toLowerCase();
-                              const filtered = allIngredients.filter(
+                              const filtered = storeAvailableIngredients.filter(
                                 (ing: any) =>
                                   !q ||
                                   ing.name.toLowerCase().includes(q) ||
                                   ing.code.toLowerCase().includes(q) ||
                                   (ing.category && ing.category.toLowerCase().includes(q))
                               );
-                              const isExactExisting = allIngredients.some(
-                                (ing: any) => ing.name.trim().toLowerCase() === q
-                              );
 
                               return (
                                 <div className="absolute top-full left-0 w-[420px] sm:w-[500px] max-w-[90vw] mt-1 bg-white rounded-2xl shadow-2xl border border-slate-200 z-[99] max-h-64 sm:max-h-72 overflow-y-auto divide-y divide-slate-100 ring-4 ring-black/5">
-                                  {/* Option to use custom name */}
-                                  {q && !isExactExisting && (
-                                    <div
-                                      onClick={() => {
-                                        setRecipeItems((prev) => {
-                                          const copy = [...prev];
-                                          copy[idx] = {
-                                            ...copy[idx],
-                                            ingredientId: '',
-                                            customName: item.customName!.trim(),
-                                            unit: copy[idx].unit || 'กรัม',
-                                          };
-                                          return copy;
-                                        });
-                                        setActiveRecipeSearchIdx(null);
-                                      }}
-                                      className="p-2.5 bg-emerald-50/90 hover:bg-emerald-100 transition-colors flex items-center justify-between gap-2 cursor-pointer border-b border-emerald-200"
-                                    >
-                                      <div>
-                                        <div className="font-bold text-xs text-emerald-900 flex items-center gap-1">
-                                          <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                                          <span>ใช้ชื่อนี้:</span>
-                                          <span className="underline decoration-emerald-500 font-black">"{item.customName}"</span>
-                                        </div>
-                                        <div className="text-[10px] text-emerald-700 mt-0.5">
-                                          จะบันทึกเป็นวัตถุดิบใหม่เข้าระบบอัตโนมัติเมื่อกดบันทึกสูตร
-                                        </div>
-                                      </div>
-                                      <span className="text-[10px] font-bold bg-emerald-600 text-white px-2 py-1 rounded-lg shrink-0">
-                                        + ใช้ชื่อนี้
-                                      </span>
-                                    </div>
-                                  )}
-
                                   {/* Header */}
                                   <div className="px-3 py-1.5 bg-slate-50 text-[10px] font-bold text-slate-500 flex items-center justify-between">
-                                    <span>วัตถุดิบในระบบ ({filtered.length})</span>
+                                    <span className="flex items-center gap-1.5">
+                                      <Store className="w-3 h-3 text-emerald-600" />
+                                      วัตถุดิบของร้าน {currentRecipeStore?.name || editRecipeProduct.store?.name || ''} ({filtered.length} รายการ)
+                                    </span>
                                     <button
                                       type="button"
                                       onClick={() => setActiveRecipeSearchIdx(null)}
@@ -1841,12 +1862,22 @@ export default function ProductsPage() {
                                   </div>
 
                                   {/* List */}
-                                  {filtered.length === 0 ? (
+                                  {storeAvailableIngredients.length === 0 ? (
+                                    <div className="p-4 text-center text-xs text-slate-500 space-y-2">
+                                      <p className="font-bold text-slate-700">ร้านนี้ยังไม่มีรายการวัตถุดิบในระบบ</p>
+                                      <p className="text-[11px] text-slate-400">
+                                        กรุณาเพิ่มวัตถุดิบที่หน้าจัดการวัตถุดิบก่อนกำหนดสูตร
+                                      </p>
+                                      <Link
+                                        href={`/admin/ingredients?storeId=${editRecipeProduct.storeId || editRecipeProduct.store?.id || ''}`}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition-colors"
+                                      >
+                                        <span>+ ไปเพิ่มวัตถุดิบสำหรับร้านนี้</span>
+                                      </Link>
+                                    </div>
+                                  ) : filtered.length === 0 ? (
                                     <div className="p-3 text-center text-xs text-slate-400">
-                                      ไม่พบวัตถุดิบในระบบที่ตรงกับ &ldquo;{item.customName}&rdquo;
-                                      <div className="text-[11px] text-emerald-700 font-bold mt-1">
-                                        คลิก "+ ใช้ชื่อนี้" ด้านบนเพื่อเพิ่มวัตถุดิบใหม่เข้าระบบ
-                                      </div>
+                                      ไม่พบวัตถุดิบของร้านนี้ที่ตรงกับ &ldquo;{item.customName}&rdquo;
                                     </div>
                                   ) : (
                                     filtered.map((ing: any) => {
@@ -1923,7 +1954,7 @@ export default function ProductsPage() {
                                 onChange={(e) => updateRecipeRow(idx, 'quantity', e.target.value)}
                                 className={`w-full px-3 py-2 pr-14 text-xs text-right font-mono font-bold rounded-xl border focus:outline-none focus:ring-2 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
                                   isOverStock
-                                    ? 'border-red-500 bg-red-50 text-red-700 focus:ring-red-500/30 focus:border-red-600'
+                                    ? 'border-amber-400 bg-amber-50/40 text-amber-900 focus:ring-amber-500/30 focus:border-amber-500'
                                     : isDuplicateOfEarlier
                                     ? 'border-amber-400 bg-amber-50/30 text-slate-800 focus:ring-amber-500/30'
                                     : 'border-slate-300 bg-white text-slate-800 focus:ring-emerald-500/20 focus:border-emerald-600'
@@ -1931,7 +1962,7 @@ export default function ProductsPage() {
                               />
                               <span
                                 className={`absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold pointer-events-none truncate max-w-[45px] ${
-                                  isOverStock ? 'text-red-600' : 'text-slate-400'
+                                  isOverStock ? 'text-amber-700' : 'text-slate-400'
                                 }`}
                               >
                                 {item.unit || selectedIng?.unit || '-'}
@@ -1997,11 +2028,13 @@ export default function ProductsPage() {
                               <div
                                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border shadow-2xs ${
                                   newStock < 0
-                                    ? 'bg-red-50 border-red-300 text-red-700'
+                                    ? 'bg-amber-50 border-amber-300 text-amber-800'
                                     : 'bg-emerald-50 border-emerald-300 text-emerald-800'
                                 }`}
                               >
-                                <span className="text-[10px] font-medium">จำนวนคงเหลือใหม่:</span>
+                                <span className="text-[10px] font-medium">
+                                  {newStock < 0 ? '⚠️ สต็อกปัจจุบันไม่พอ (เหลือ):' : 'จำนวนคงเหลือใหม่:'}
+                                </span>
                                 <span className="font-mono font-black">
                                   {newStock.toLocaleString()} {selectedIng.unit}
                                 </span>
@@ -2116,18 +2149,18 @@ export default function ProductsPage() {
                   return (
                     <button
                       type="submit"
-                      disabled={recipeSubmitting || hasAnyOverStock}
-                      title={hasAnyOverStock ? 'ไม่สามารถบันทึกได้เนื่องจากมีวัตถุดิบระบุปริมาณเกินสต็อกคงเหลือ' : ''}
-                      className={`px-5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-md disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
+                      disabled={recipeSubmitting}
+                      title={hasAnyOverStock ? 'สต็อกปัจจุบันไม่เพียงพอ แต่สามารถบันทึกสูตรได้' : ''}
+                      className={`px-5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-md disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-all ${
                         hasAnyOverStock
-                          ? 'bg-red-600 text-white shadow-red-600/20'
+                          ? 'bg-amber-600 hover:bg-amber-700 text-white shadow-amber-600/20'
                           : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-600/20'
                       }`}
                     >
                       {recipeSubmitting
                         ? 'กำลังบันทึก...'
                         : hasAnyOverStock
-                        ? '⚠️ ปริมาณเกินสต็อก (บันทึกไม่ได้)'
+                        ? '⚠️ สต็อกปัจจุบันไม่เพียงพอ (บันทึกสูตร)'
                         : 'บันทึกสูตรการผลิต'}
                     </button>
                   );

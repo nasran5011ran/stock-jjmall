@@ -4,6 +4,7 @@ import React, { useState, useMemo } from 'react';
 import useSWR from 'swr';
 import Link from 'next/link';
 import Pagination from '@/components/Pagination';
+import SearchableSelect from '@/components/ui/searchable-select';
 import {
   FileSpreadsheet,
   Search,
@@ -219,32 +220,21 @@ export default function AdminStockReportPage() {
           </div>
         </div>
 
-        {/* Store Selection Tabs */}
+        {/* Store Selection Box (Searchable 1-Box Dropdown) */}
         {stores.length > 0 && (
           <div className="flex">
-            <div className="w-fit max-w-full inline-flex items-center gap-1.5 p-1.5 bg-slate-100/90 rounded-2xl overflow-x-auto border border-slate-200">
-              <div className="px-3 py-1.5 text-xs font-bold text-slate-500 flex items-center shrink-0">
-                <span>เลือกร้านค้า:</span>
-              </div>
-              {stores.map((st) => {
-                const isSelected = String(selectedStore?.id) === String(st.id);
-                return (
-                  <button
-                    key={st.id}
-                    type="button"
-                    onClick={() => setStoreId(String(st.id))}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
-                      isSelected
-                        ? 'bg-emerald-600 text-white shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                    }`}
-                  >
-                    <Store className="w-3.5 h-3.5" />
-                    <span>สต็อกร้าน: {st.name}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <SearchableSelect
+              icon="store"
+              prefixLabel="เลือกร้านค้า:"
+              searchPlaceholder="ค้นหาร้านค้า..."
+              value={String(selectedStore?.id || '')}
+              onChange={(val) => setStoreId(val)}
+              options={stores.map((st) => ({
+                value: String(st.id),
+                label: `สต็อกร้าน: ${st.name}`,
+              }))}
+              className="w-full sm:w-80"
+            />
           </div>
         )}
 
@@ -384,18 +374,21 @@ export default function AdminStockReportPage() {
           {/* Category & Search */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
             <div>
-              <select
+              <SearchableSelect
+                icon="category"
+                defaultValue="ALL"
+                searchPlaceholder="ค้นหาหมวดหมู่..."
                 value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-                className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/50 text-slate-700 font-bold focus:outline-none cursor-pointer"
-              >
-                <option value="ALL">📦 ทุกหมวดหมู่วัตถุดิบ</option>
-                {categories.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setCategoryFilter(val)}
+                options={[
+                  { value: 'ALL', label: 'ทุกหมวดหมู่วัตถุดิบ', count: categories.length },
+                  ...categories.map((cat) => ({
+                    value: cat,
+                    label: cat,
+                  })),
+                ]}
+                className="w-full"
+              />
             </div>
 
             <div className="sm:col-span-2 relative">
@@ -674,6 +667,7 @@ export default function AdminStockReportPage() {
           </div>
 
           {/* Printable Document Sheet (Standard Official Monochrome Black & White) */}
+          <style dangerouslySetInnerHTML={{ __html: '@media print { @page { size: A4 landscape; margin: 6mm 8mm; } }' }} />
           <div
             id="official-stock-inventory-report"
             className="w-full max-w-4xl mx-auto bg-white text-black p-6 sm:p-8 shadow-2xl rounded-xl border border-black font-sans text-[11px] leading-normal relative my-2 print:my-0 print:border-none print:shadow-none print:p-0 space-y-4"

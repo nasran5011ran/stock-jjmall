@@ -1553,6 +1553,7 @@ export default function AdminStockOutPage() {
           </div>
         </div>
       )}
+      <style dangerouslySetInnerHTML={{ __html: '@media print { @page { size: A4 landscape; margin: 6mm 8mm; } }' }} />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import Image from 'next/image';
 import useSWR from 'swr';
 import QRCode from 'qrcode';
@@ -110,6 +110,13 @@ function maskPromptPay(id: string) {
   return clean.slice(0, 3) + '***' + clean.slice(-2);
 }
 
+function formatQty(val: number | string | null | undefined, maxDecimals: number = 2): string {
+  if (val === null || val === undefined || isNaN(Number(val))) return '0';
+  const num = Number(val);
+  const cleaned = Math.round(num * 10000) / 10000;
+  return cleaned.toLocaleString('th-TH', { maximumFractionDigits: maxDecimals });
+}
+
 interface IngredientShortage {
   id: number;
   name: string;
@@ -148,8 +155,8 @@ function getProductStockStatus(product: ProductItem) {
           id: item.ingredient.id,
           name: item.ingredient.name,
           unit: item.unit || item.ingredient.unit,
-          inStore,
-          totalNeeded: needed,
+          inStore: Number(inStore.toFixed(2)),
+          totalNeeded: Number(needed.toFixed(2)),
           missing: Number((needed - inStore).toFixed(2)),
         });
       }
@@ -220,7 +227,7 @@ function checkCartStock(cartItems: CartItem[]) {
         id: usage.id,
         name: usage.name,
         unit: usage.unit,
-        inStore: usage.inStore,
+        inStore: Number(usage.inStore.toFixed(2)),
         totalNeeded: Number(usage.totalNeeded.toFixed(2)),
         missing: Number((usage.totalNeeded - usage.inStore).toFixed(2)),
         productNames: usage.productNames,
@@ -270,15 +277,15 @@ function showInsufficientStockAlert(options: {
         <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; font-size: 11px; color: #475569;">
           <div style="background: white; border: 1px solid #fee2e2; border-radius: 8px; padding: 6px 8px; text-align: center;">
             <div style="color: #64748b; font-size: 10px;">คงเหลือในร้าน</div>
-            <div style="font-weight: 700; color: #047857; font-size: 12px; margin-top: 2px;">${s.inStore} ${s.unit}</div>
+            <div style="font-weight: 700; color: #047857; font-size: 12px; margin-top: 2px;">${formatQty(s.inStore)} ${s.unit}</div>
           </div>
           <div style="background: white; border: 1px solid #fee2e2; border-radius: 8px; padding: 6px 8px; text-align: center;">
             <div style="color: #64748b; font-size: 10px;">ต้องใช้</div>
-            <div style="font-weight: 700; color: #b45309; font-size: 12px; margin-top: 2px;">${s.totalNeeded} ${s.unit}</div>
+            <div style="font-weight: 700; color: #b45309; font-size: 12px; margin-top: 2px;">${formatQty(s.totalNeeded)} ${s.unit}</div>
           </div>
           <div style="background: white; border: 1px solid #fecaca; border-radius: 8px; padding: 6px 8px; text-align: center;">
             <div style="color: #dc2626; font-size: 10px;">ขาดอีก</div>
-            <div style="font-weight: 800; color: #dc2626; font-size: 12px; margin-top: 2px;">${s.missing} ${s.unit}</div>
+            <div style="font-weight: 800; color: #dc2626; font-size: 12px; margin-top: 2px;">${formatQty(s.missing)} ${s.unit}</div>
           </div>
         </div>
       </div>
@@ -294,7 +301,7 @@ function showInsufficientStockAlert(options: {
         ${
           maxServings !== undefined
             ? `<div style="font-size: 11px; color: #059669; font-weight: 600; margin-top: 4px;">
-                💡 วัตถุดิบคงเหลือในร้านสามารถทำได้สูงสุด <strong>${maxServings}</strong> ${unit}
+                💡 วัตถุดิบคงเหลือในร้านสามารถทำได้สูงสุด <strong>${formatQty(maxServings)}</strong> ${unit}
                </div>`
             : ''
         }
@@ -355,15 +362,32 @@ export default function SalesPage() {
   const [isEditingPromptPay, setIsEditingPromptPay] = useState(false);
   const [promptPayInput, setPromptPayInput] = useState<string>('0812345678');
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [autoPrintReceipt, setAutoPrintReceipt] = useState<boolean>(true);
 
   useEffect(() => {
-    // Load saved PromptPay ID from localStorage
+    // Load saved PromptPay ID & Auto-Print preference from localStorage
     const saved = typeof window !== 'undefined' ? localStorage.getItem('jjmall_promptpay_id') : null;
     if (saved) {
       setPromptPayId(saved);
       setPromptPayInput(saved);
     }
+    const savedAutoPrint = typeof window !== 'undefined' ? localStorage.getItem('jjmall_auto_print_receipt') : null;
+    if (savedAutoPrint !== null) {
+      setAutoPrintReceipt(savedAutoPrint === 'true');
+    } else {
+      setAutoPrintReceipt(true);
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('jjmall_auto_print_receipt', 'true');
+      }
+    }
   }, []);
+
+  const handleToggleAutoPrint = (checked: boolean) => {
+    setAutoPrintReceipt(checked);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('jjmall_auto_print_receipt', String(checked));
+    }
+  };
 
   const handleSavePromptPay = () => {
     const clean = promptPayInput.trim();
@@ -379,6 +403,42 @@ export default function SalesPage() {
   // Success Receipt Modal
   const [completedSale, setCompletedSale] = useState<any | null>(null);
 
+  // Direct Receipt Printing via local POS Service (Bypasses Chrome Print Dialog completely!)
+  const printDirectReceipt = (sale: any) => {
+    if (!sale) return;
+    fetch('http://127.0.0.1:18088/print-receipt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(sale),
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (!data.success) {
+          window.print();
+        }
+      })
+      .catch(() => {
+        window.print();
+      });
+  };
+
+  // Auto-Print Receipt when sale completes:
+  // Calls local print service directly so XP-80 prints immediately without any browser dialog!
+  const lastAutoPrintedSaleId = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (completedSale && completedSale.id && lastAutoPrintedSaleId.current !== completedSale.id) {
+      lastAutoPrintedSaleId.current = completedSale.id;
+      if (autoPrintReceipt) {
+        printDirectReceipt(completedSale);
+      }
+    }
+  }, [completedSale, autoPrintReceipt]);
+
+  // Searchable Category Dropdown State
+  const [categoryDropdownOpen, setCategoryDropdownOpen] = useState(false);
+  const [categorySearch, setCategorySearch] = useState('');
+
   // Distinct Categories
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -387,6 +447,22 @@ export default function SalesPage() {
     });
     return Array.from(set);
   }, [products]);
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    products.forEach((p) => {
+      if (p.category) {
+        counts[p.category] = (counts[p.category] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [products]);
+
+  const filteredCategories = useMemo(() => {
+    const q = categorySearch.trim().toLowerCase();
+    if (!q) return categories;
+    return categories.filter((c) => c.toLowerCase().includes(q));
+  }, [categories, categorySearch]);
 
   // Filtered Products
   const filteredProducts = useMemo(() => {
@@ -452,7 +528,7 @@ export default function SalesPage() {
       });
       setErrorMessage(
         `ไม่สามารถขาย "${product.name}" ได้: วัตถุดิบในร้านไม่เพียงพอ (${stockStatus.missingForOne
-          .map((m) => `${m.name} คงเหลือ ${m.inStore} ขาดอีก ${m.missing} ${m.unit}`)
+          .map((m) => `${m.name} คงเหลือ ${formatQty(m.inStore)} ขาดอีก ${formatQty(m.missing)} ${m.unit}`)
           .join(', ')})`
       );
       return;
@@ -477,7 +553,7 @@ export default function SalesPage() {
       });
       setErrorMessage(
         `วัตถุดิบไม่พอขายสำหรับ ${targetQty} ${product.unit} (${cartCheck.shortages
-          .map((s) => `${s.name} ขาดอีก ${s.missing} ${s.unit}`)
+          .map((s) => `${s.name} ขาดอีก ${formatQty(s.missing)} ${s.unit}`)
           .join(', ')})`
       );
       return;
@@ -516,7 +592,7 @@ export default function SalesPage() {
       });
       setErrorMessage(
         `วัตถุดิบไม่พอขายสำหรับ ${existing.product.name} ${targetQty} ${existing.product.unit} (${cartCheck.shortages
-          .map((s) => `${s.name} ขาดอีก ${s.missing} ${s.unit}`)
+          .map((s) => `${s.name} ขาดอีก ${formatQty(s.missing)} ${s.unit}`)
           .join(', ')})`
       );
       return;
@@ -676,44 +752,171 @@ export default function SalesPage() {
               </h1>
             </div>
 
-            {/* Search Box */}
-            <div className="relative w-full sm:w-64">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                placeholder="ค้นหาชื่อ หรือรหัสสินค้า..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 bg-slate-50"
-              />
-            </div>
-          </div>
+            {/* Category Dropdown Box (Searchable) + Product Search Box */}
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
+              {/* Searchable Category Dropdown (1 Box) */}
+              <div className="relative w-full sm:w-56">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCategoryDropdownOpen((prev) => !prev);
+                    setCategorySearch('');
+                  }}
+                  className={`w-full px-3 py-1.5 text-xs rounded-xl border flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                    selectedCategory !== 'ALL'
+                      ? 'bg-emerald-50/80 border-emerald-300 text-emerald-900 font-bold shadow-2xs'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 font-semibold hover:bg-slate-100/70'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Layers className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="truncate">
+                      {selectedCategory === 'ALL'
+                        ? `ทุกหมวดหมู่ (${products.length})`
+                        : `${selectedCategory} (${categoryCounts[selectedCategory] || 0})`}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {selectedCategory !== 'ALL' && (
+                      <span
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedCategory('ALL');
+                        }}
+                        className="p-0.5 rounded-full hover:bg-emerald-200/70 text-emerald-700"
+                        title="ล้างตัวกรองหมวดหมู่"
+                      >
+                        <X className="w-3 h-3" />
+                      </span>
+                    )}
+                    <svg
+                      className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                        categoryDropdownOpen ? 'rotate-180' : ''
+                      }`}
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={2.5}
+                    >
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                    </svg>
+                  </div>
+                </button>
 
-          {/* Category Tabs */}
-          <div className="px-4 py-2 border-b border-slate-100 flex items-center gap-1.5 overflow-x-auto scrollbar-none">
-            <button
-              onClick={() => setSelectedCategory('ALL')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                selectedCategory === 'ALL'
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
-              }`}
-            >
-              ทั้งหมด ({products.length})
-            </button>
-            {categories.map((cat) => (
-              <button
-                key={cat}
-                onClick={() => setSelectedCategory(cat)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                  selectedCategory === cat
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
+                {categoryDropdownOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-30"
+                      onClick={() => setCategoryDropdownOpen(false)}
+                    />
+                    <div className="absolute left-0 right-0 sm:w-64 mt-1.5 bg-white rounded-2xl border border-slate-200 shadow-xl z-40 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+                      {/* Search input inside Category Dropdown */}
+                      <div className="p-2 border-b border-slate-100 bg-slate-50/70">
+                        <div className="relative">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="text"
+                            autoFocus
+                            placeholder="ค้นหาหมวดหมู่..."
+                            value={categorySearch}
+                            onChange={(e) => setCategorySearch(e.target.value)}
+                            className="w-full pl-8 pr-7 py-1.5 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                          />
+                          {categorySearch && (
+                            <button
+                              type="button"
+                              onClick={() => setCategorySearch('')}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Category Options List */}
+                      <div className="max-h-60 overflow-y-auto p-1.5 space-y-0.5 scrollbar-thin">
+                        {(!categorySearch.trim() || 'ทุกหมวดหมู่ ทั้งหมด'.includes(categorySearch.trim().toLowerCase())) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedCategory('ALL');
+                              setCategoryDropdownOpen(false);
+                              setCategorySearch('');
+                            }}
+                            className={`w-full px-3 py-2 rounded-xl text-xs flex items-center justify-between transition-colors cursor-pointer ${
+                              selectedCategory === 'ALL'
+                                ? 'bg-emerald-600 text-white font-bold'
+                                : 'text-slate-700 hover:bg-slate-100 font-semibold'
+                            }`}
+                          >
+                            <span>ทั้งหมด (ทุกหมวดหมู่)</span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                selectedCategory === 'ALL'
+                                  ? 'bg-emerald-700 text-white'
+                                  : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {products.length}
+                            </span>
+                          </button>
+                        )}
+
+                        {filteredCategories.map((cat) => {
+                          const isSelected = selectedCategory === cat;
+                          return (
+                            <button
+                              key={cat}
+                              type="button"
+                              onClick={() => {
+                                setSelectedCategory(cat);
+                                setCategoryDropdownOpen(false);
+                                setCategorySearch('');
+                              }}
+                              className={`w-full px-3 py-2 rounded-xl text-xs flex items-center justify-between transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-emerald-600 text-white font-bold'
+                                  : 'text-slate-700 hover:bg-slate-100 font-medium'
+                              }`}
+                            >
+                              <span className="truncate pr-2">{cat}</span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                                  isSelected
+                                    ? 'bg-emerald-700 text-white'
+                                    : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {categoryCounts[cat] || 0}
+                              </span>
+                            </button>
+                          );
+                        })}
+
+                        {filteredCategories.length === 0 && (
+                          <div className="py-6 text-center text-xs text-slate-400">
+                            ไม่พบหมวดหมู่ &ldquo;{categorySearch}&rdquo;
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Search Box */}
+              <div className="relative w-full sm:w-64">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder="ค้นหาชื่อ หรือรหัสสินค้า..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 bg-slate-50"
+                />
+              </div>
+            </div>
           </div>
 
           {/* Product Items Grid */}
@@ -794,31 +997,17 @@ export default function SalesPage() {
                         </div>
 
                         {/* Missing Ingredients Warning on Card */}
-                        {isOutOfStock && stockStatus.missingForOne.length > 0 && (
-                          <div className="mt-2 p-1.5 rounded-lg bg-red-100/90 border border-red-200 text-[10px] text-red-800 leading-tight">
-                            <div className="font-bold flex items-center gap-1 mb-0.5 text-red-700">
-                              <AlertCircle className="w-3 h-3 flex-shrink-0" />
-                              <span>วัตถุดิบไม่พอขาย:</span>
-                            </div>
-                            <div className="space-y-0.5 pl-1">
-                              {stockStatus.missingForOne.slice(0, 2).map((m) => (
-                                <div key={m.id} className="truncate">
-                                  • {m.name}: เหลือ <strong className="text-slate-900">{m.inStore}</strong> (ขาด <strong className="text-red-700">{m.missing} {m.unit}</strong>)
-                                </div>
-                              ))}
-                              {stockStatus.missingForOne.length > 2 && (
-                                <div className="text-[9px] text-red-600 font-semibold">
-                                  และอีก {stockStatus.missingForOne.length - 2} รายการ...
-                                </div>
-                              )}
-                            </div>
+                        {isOutOfStock && (
+                          <div className="mt-2 py-1.5 px-2.5 rounded-xl bg-red-50/90 border border-red-200 text-[11px] font-bold text-red-600 flex items-center justify-center gap-1.5">
+                            <AlertCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                            <span>วัตถุดิบไม่พอขาย</span>
                           </div>
                         )}
 
                         {/* Available Servings Pill */}
                         {!isOutOfStock && stockStatus.hasRecipe && stockStatus.maxServings <= 5 && (
                           <div className="mt-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-700 w-fit">
-                            <span>คงเหลือทำได้ {stockStatus.maxServings} {prod.unit}</span>
+                            <span>คงเหลือทำได้ {formatQty(stockStatus.maxServings)} {prod.unit}</span>
                           </div>
                         )}
                       </div>
@@ -991,7 +1180,7 @@ export default function SalesPage() {
 
       {/* Step 2: Payment Confirmation Modal (ป้องกันการกดผิด ชั้นที่ 2) */}
       {showConfirmModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+        <div className="print:hidden fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-7 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150 max-h-[92vh] flex flex-col">
             {/* Header */}
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
@@ -1234,8 +1423,54 @@ export default function SalesPage() {
               )}
             </div>
 
+            {/* Auto-Print Receipt Toggle (Persisted in localStorage) */}
+            <div className="pt-3 border-t border-slate-100">
+              <div
+                onClick={() => handleToggleAutoPrint(!autoPrintReceipt)}
+                className={`flex items-center justify-between p-3 rounded-2xl border transition-all cursor-pointer select-none ${
+                  autoPrintReceipt
+                    ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100/70'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <div
+                    className={`w-5 h-5 rounded-md flex items-center justify-center border transition-colors ${
+                      autoPrintReceipt
+                        ? 'bg-emerald-600 border-emerald-600 text-white'
+                        : 'bg-white border-slate-300 text-transparent'
+                    }`}
+                  >
+                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                  </div>
+                  <div>
+                    <div className="text-xs font-extrabold flex items-center gap-1.5">
+                      <Printer className={`w-3.5 h-3.5 ${autoPrintReceipt ? 'text-emerald-600' : 'text-slate-400'}`} />
+                      <span>พิมพ์ใบเสร็จอัตโนมัติทันที</span>
+                    </div>
+                    <p className="text-[10.5px] text-slate-500 mt-0.5">
+                      {autoPrintReceipt
+                        ? 'จำค่าไว้ทุกออเดอร์: กดยืนยันแล้วสั่งพิมพ์สลิปทันที'
+                        : 'ปิดพิมพ์อัตโนมัติ: สามารถกดพิมพ์เองได้ในหน้าสรุปบิล'}
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    autoPrintReceipt
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-200 text-slate-600'
+                  }`}
+                >
+                  {autoPrintReceipt ? 'เปิดอยู่' : 'ปิด'}
+                </span>
+              </div>
+            </div>
+
             {/* Footer with 2 distinct actions */}
-            <div className="pt-4 border-t border-slate-100 grid grid-cols-2 gap-3">
+            <div className="pt-3 grid grid-cols-2 gap-3">
               <button
                 type="button"
                 onClick={() => setShowConfirmModal(false)}
@@ -1276,7 +1511,7 @@ export default function SalesPage() {
 
       {/* Sale Receipt & Deduction Success Modal */}
       {completedSale && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+        <div className="print:hidden fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
             {/* Success Icon */}
             <div className="flex flex-col items-center text-center pb-4 border-b border-slate-100">
@@ -1357,7 +1592,7 @@ export default function SalesPage() {
             <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-end gap-2.5">
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={() => printDirectReceipt(completedSale)}
                 className="py-3 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <Printer className="w-4 h-4" />
@@ -1379,24 +1614,68 @@ export default function SalesPage() {
       </div>
 
       {/* Official POS Thermal Receipt (สำหรับพิมพ์สลิป 80mm / 58mm ออกเครื่องพิมพ์ความร้อน) */}
+      <style dangerouslySetInnerHTML={{ __html: `
+        @media print {
+          @page {
+            size: portrait;
+            margin: 0;
+          }
+          html, body {
+            width: 80mm !important;
+            min-width: 80mm !important;
+            max-width: 80mm !important;
+            height: auto !important;
+            min-height: 0 !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            background: #ffffff !important;
+            color: #000000 !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          #official-pos-receipt {
+            display: block !important;
+            position: absolute !important;
+            top: 0 !important;
+            left: 0 !important;
+            right: 0 !important;
+            width: 72mm !important;
+            max-width: 72mm !important;
+            margin: 0 auto !important;
+            padding: 2mm 0mm 5mm 0mm !important;
+            font-family: 'Tahoma', 'Segoe UI', 'Sarabun', sans-serif !important;
+            color: #000000 !important;
+            line-height: 1.35 !important;
+            -webkit-font-smoothing: antialiased !important;
+            text-rendering: optimizeLegibility !important;
+          }
+          #official-pos-receipt * {
+            color: #000000 !important;
+            border-color: #000000 !important;
+          }
+          .print\\:hidden, header, aside, nav, footer, .no-print {
+            display: none !important;
+          }
+        }
+      `}} />
       {completedSale && (
         <div id="official-pos-receipt" className="hidden print:block text-black bg-white">
           {/* Header */}
           <div className="text-center pb-2 border-b border-dashed border-black">
-            <h1 className="text-sm font-black tracking-wider">ใบเสร็จรับเงิน</h1>
-            <p className="text-xs font-bold text-black">{completedSale.createdBy?.name || user?.name || 'ร้านค้าหน้าร้าน'}</p>
-            <p className="text-[10px] text-neutral-600">ศูนย์การค้าเจเจมอลล์ จตุจักร</p>
+            <h1 className="text-sm font-bold tracking-wider text-black">ใบเสร็จรับเงิน</h1>
+            <p className="text-xs font-semibold text-black mt-0.5">{completedSale.createdBy?.name || user?.name || 'ร้านค้าหน้าร้าน'}</p>
+            <p className="text-[11px] font-normal text-black mt-0.5">ศูนย์การค้าเจเจมอลล์ จตุจักร</p>
           </div>
 
           {/* Receipt Meta */}
-          <div className="py-2 border-b border-dashed border-black text-[10px] space-y-0.5">
-            <div className="flex justify-between">
+          <div className="py-2 border-b border-dashed border-black text-[11px] font-normal text-black space-y-1">
+            <div className="flex justify-between items-center">
               <span>เลขที่บิล:</span>
-              <span className="font-mono font-bold">{completedSale.saleNumber}</span>
+              <span className="font-mono text-black">{completedSale.saleNumber}</span>
             </div>
-            <div className="flex justify-between">
+            <div className="flex justify-between items-center">
               <span>วันที่:</span>
-              <span>
+              <span className="text-black">
                 {new Date(completedSale.createdAt).toLocaleDateString('th-TH')}{' '}
                 {new Date(completedSale.createdAt).toLocaleTimeString('th-TH', {
                   hour: '2-digit',
@@ -1405,13 +1684,13 @@ export default function SalesPage() {
                 น.
               </span>
             </div>
-            <div className="flex justify-between">
+            <div className="flex justify-between items-center">
               <span>ร้านค้า:</span>
-              <span className="font-bold">{completedSale.createdBy?.name || user?.name || 'ร้านค้าหน้าร้าน'}</span>
+              <span className="text-black">{completedSale.createdBy?.name || user?.name || 'ร้านค้าหน้าร้าน'}</span>
             </div>
-            <div className="flex justify-between">
+            <div className="flex justify-between items-center">
               <span>วิธีชำระ:</span>
-              <span className="font-bold">
+              <span className="text-black">
                 {completedSale.paymentMethod === 'CASH'
                   ? 'เงินสด (CASH)'
                   : completedSale.paymentMethod === 'QR'
@@ -1422,21 +1701,21 @@ export default function SalesPage() {
           </div>
 
           {/* Items Table */}
-          <div className="py-2 border-b border-dashed border-black">
-            <table className="w-full text-[10px]">
+          <div className="py-1.5 border-b border-dashed border-black">
+            <table className="w-full text-[10.5px] text-black">
               <thead>
                 <tr className="border-b border-black text-left font-bold">
                   <th className="py-1">รายการ</th>
-                  <th className="py-1 text-center w-12">จำนวน</th>
-                  <th className="py-1 text-right w-14">รวม</th>
+                  <th className="py-1 text-center w-9 shrink-0 whitespace-nowrap">จำนวน</th>
+                  <th className="py-1 text-right w-14 shrink-0 whitespace-nowrap">รวม</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-dotted divide-neutral-300">
+              <tbody className="divide-y divide-dashed divide-neutral-300">
                 {completedSale.items?.map((it: any) => (
                   <tr key={it.id}>
-                    <td className="py-1 pr-1 leading-tight">{it.product?.name}</td>
-                    <td className="py-1 text-center font-mono">{it.quantity}</td>
-                    <td className="py-1 text-right font-mono font-bold">
+                    <td className="py-1 pr-1 leading-tight font-normal text-black">{it.product?.name}</td>
+                    <td className="py-1 text-center font-mono font-normal text-black whitespace-nowrap">{it.quantity}</td>
+                    <td className="py-1 text-right font-mono font-normal text-black whitespace-nowrap">
                       {Number(it.subtotal).toFixed(2)}
                     </td>
                   </tr>
@@ -1446,14 +1725,14 @@ export default function SalesPage() {
           </div>
 
           {/* Totals Summary */}
-          <div className="py-2 border-b border-dashed border-black text-[10px] space-y-1">
+          <div className="py-2 border-b border-dashed border-black text-[11px] font-normal text-black space-y-1">
             <div className="flex justify-between">
               <span>รวมสินค้าทั้งหมด:</span>
-              <span className="font-mono font-bold">{completedSale.totalItems} แก้ว</span>
+              <span className="font-mono">{completedSale.totalItems} แก้ว</span>
             </div>
-            <div className="flex justify-between text-xs font-black pt-1 border-t border-black">
+            <div className="flex justify-between items-center text-[13px] font-bold pt-1.5 border-t border-black">
               <span>ยอดรวมสุทธิ:</span>
-              <span className="font-mono text-sm">฿{Number(completedSale.totalAmount).toFixed(2)}</span>
+              <span className="font-mono text-sm font-bold">฿{Number(completedSale.totalAmount).toFixed(2)}</span>
             </div>
             {completedSale.receivedAmount != null && (
               <>
@@ -1461,18 +1740,18 @@ export default function SalesPage() {
                   <span>รับเงินสด:</span>
                   <span className="font-mono">฿{Number(completedSale.receivedAmount).toFixed(2)}</span>
                 </div>
-                <div className="flex justify-between font-bold">
+                <div className="flex justify-between font-bold text-black">
                   <span>เงินทอน:</span>
-                  <span className="font-mono">฿{Number(completedSale.changeAmount || 0).toFixed(2)}</span>
+                  <span className="font-mono font-bold">฿{Number(completedSale.changeAmount || 0).toFixed(2)}</span>
                 </div>
               </>
             )}
           </div>
 
           {/* Footer Note */}
-          <div className="pt-3 text-center text-[9px] space-y-0.5">
-            <p className="font-bold">** ขอบคุณที่ใช้บริการ **</p>
-            <p className="text-[8px] text-neutral-500 pt-0.5">
+          <div className="pt-2 text-center space-y-0.5">
+            <p className="font-bold text-[11px] text-black">** ขอบคุณที่ใช้บริการ **</p>
+            <p className="text-[10px] font-normal text-black leading-snug">
               กรุณาตรวจสอบสินค้าและเงินทอนก่อนออกจากเคาน์เตอร์
             </p>
           </div>

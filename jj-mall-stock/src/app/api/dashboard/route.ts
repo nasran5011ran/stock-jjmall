@@ -72,32 +72,30 @@ export async function GET() {
     }
 
     const inactiveIds = inactiveStores.map((s) => s.id);
-    const primaryStore = stores[0] || null;
-    const storeBalances = primaryStore
-      ? await calculateStoreReconciliation(primaryStore.id)
-      : [];
-
     let inStockCount = 0;
     let outOfStockCount = 0;
     const lowStockList: any[] = [];
 
-    storeBalances.forEach((b) => {
-      const stock = Number(b.expectedStock || 0);
-      if (stock <= 0) {
-        outOfStockCount++;
-        lowStockList.push({
-          id: b.ingredientId,
-          code: b.code,
-          name: b.name,
-          unit: b.unit,
-          currentStock: stock,
-          storeName: primaryStore?.name || 'หน้าร้าน',
-          isOutOfStock: true,
-        });
-      } else {
-        inStockCount++;
-      }
-    });
+    for (const store of stores) {
+      const storeBalances = await calculateStoreReconciliation(store.id);
+      storeBalances.forEach((b) => {
+        const stock = Number(b.expectedStock || 0);
+        if (stock <= 0) {
+          outOfStockCount++;
+          lowStockList.push({
+            id: b.ingredientId,
+            code: b.code,
+            name: b.name,
+            unit: b.unit,
+            currentStock: stock,
+            storeName: store.name || 'หน้าร้าน',
+            isOutOfStock: true,
+          });
+        } else {
+          inStockCount++;
+        }
+      });
+    }
 
     // 2. Sales Today (excluding suspended stores)
     const todaySales = await prisma.sale.findMany({

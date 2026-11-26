@@ -118,7 +118,12 @@ export async function GET(req: NextRequest) {
       return true;
     });
 
-    // 3. Fetch all active ingredients for new adjustment creation (using store stock)
+    // 3. Fetch active ingredients for new adjustment creation (strictly scoped to store for STAFF)
+    const ingredientWhere: any = { status: 'ACTIVE' };
+    if (session.role === 'STAFF') {
+      ingredientWhere.storeId = session.id;
+    }
+
     const defaultStoreId = session.role === 'STAFF' ? session.id : staffStores[0]?.id;
     const storeBalMap = new Map<number, number>();
     if (defaultStoreId) {
@@ -127,7 +132,7 @@ export async function GET(req: NextRequest) {
     }
 
     const rawIngredients = await prisma.ingredient.findMany({
-      where: { status: 'ACTIVE' },
+      where: ingredientWhere,
       select: {
         id: true,
         code: true,
@@ -136,8 +141,9 @@ export async function GET(req: NextRequest) {
         unit: true,
         currentStock: true,
         costPerUnit: true,
+        storeId: true,
       },
-      orderBy: { name: 'asc' },
+      orderBy: [{ category: 'asc' }, { name: 'asc' }],
     });
 
     const ingredients = rawIngredients.map((ing) => ({
@@ -245,6 +251,14 @@ export async function POST(req: NextRequest) {
       const dbIngredients = await tx.ingredient.findMany({
         where: { id: { in: ingIds } },
       });
+
+      if (targetStoreId) {
+        const mismatched = dbIngredients.find((i) => i.storeId && i.storeId !== targetStoreId);
+        if (mismatched) {
+          throw new Error(`วัตถุดิบ "${mismatched.name}" ไม่ได้สังกัดร้าน "${targetStoreName}"`);
+        }
+      }
+
       const ingMap = new Map<number, any>();
       dbIngredients.forEach((ing) => ingMap.set(ing.id, ing));
 
@@ -351,12 +365,10 @@ export async function POST(req: NextRequest) {
         const storeTag = isStoreAdj ? ` [STORE_ID:${targetStoreId}]` : '';
 
         for (const update of stockUpdates) {
-          if (!isStoreAdj) {
-            await tx.ingredient.update({
-              where: { id: update.id },
-              data: { currentStock: update.newStock },
-            });
-          }
+          await tx.ingredient.update({
+            where: { id: update.id },
+            data: { currentStock: update.newStock },
+          });
 
           const isAdd = update.diff > 0;
           const qtyIn = isAdd ? Math.abs(update.diff) : 0;
@@ -497,14 +509,11 @@ export async function PATCH(req: NextRequest) {
         const newActual = Number(item.actualQuantity);
 
         if (diff !== 0) {
-          // Update Central Warehouse ingredient currentStock ONLY for warehouse adjustments
-          // Store adjustments affect the store's stock via StockTransaction with [STORE_ID:...], NOT Central Warehouse stock
-          if (!isStoreAdjustment) {
-            await tx.ingredient.update({
-              where: { id: item.ingredientId },
-              data: { currentStock: newActual },
-            });
-          }
+          // Update ingredient currentStock to the new adjusted actual stock
+          await tx.ingredient.update({
+            where: { id: item.ingredientId },
+            data: { currentStock: newActual },
+          });
 
           // Create StockTransaction
           const isAdd = diff > 0;

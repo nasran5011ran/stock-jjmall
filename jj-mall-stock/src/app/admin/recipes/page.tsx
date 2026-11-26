@@ -7,6 +7,7 @@ import useSWR, { useSWRConfig } from 'swr';
 import { useAuth } from '@/context/auth-context';
 import { confirmDeleteAlert, showSuccessAlert, showErrorAlert } from '@/lib/sweetalert';
 import Pagination from '@/components/Pagination';
+import SearchableSelect from '@/components/ui/searchable-select';
 import {
   ChefHat,
   Search,
@@ -22,6 +23,7 @@ import {
   X,
   RefreshCw,
   ArrowRight,
+  ArrowLeft,
   TrendingUp,
   Calculator,
   DollarSign,
@@ -103,11 +105,11 @@ function RecipesContent() {
   const [recipes, setRecipes] = useState<RecipeData[]>([]);
   const [selectedStoreId, setSelectedStoreId] = useState<string>('ALL');
 
-  // Instant SWR Cache: Shows cached recipes immediately upon clicking
-  const swrUrl = selectedStoreId && selectedStoreId !== 'ALL' && selectedStoreId !== 'CENTRAL'
-    ? `/api/recipes?storeId=${selectedStoreId}`
-    : '/api/recipes';
-  const { data: swrData, isLoading, isValidating, mutate } = useSWR(swrUrl);
+  // SWR: Always fetch all recipes across all stores to keep store counts accurate and stable
+  const { data: swrData, isLoading, isValidating, mutate } = useSWR('/api/recipes', {
+    revalidateOnFocus: true,
+    dedupingInterval: 2000,
+  });
 
   const staffStores: any[] = useMemo(() => {
     return swrData?.success && Array.isArray(swrData.staffStores) ? swrData.staffStores : [];
@@ -176,33 +178,36 @@ function RecipesContent() {
   const modalFilteredProducts = useMemo(() => {
     return productsWithoutRecipe.filter((p) => {
       if (!modalStoreFilter || modalStoreFilter === 'ALL') return true;
-      if (modalStoreFilter === 'CENTRAL') return !p.storeId;
       return String(p.storeId) === String(modalStoreFilter);
     });
   }, [productsWithoutRecipe, modalStoreFilter]);
 
+  // Strictly filter available ingredients to ONLY the store of the selected product
   const modalAvailableIngredients = useMemo(() => {
     const prodStoreId = currentSelectedProduct?.storeId ?? null;
-    return allIngredients.filter((ing: any) => {
-      if (prodStoreId) {
-        return !ing.storeId || Number(ing.storeId) === Number(prodStoreId);
-      }
-      return !ing.storeId;
-    });
-  }, [allIngredients, currentSelectedProduct]);
+    if (prodStoreId) {
+      return allIngredients.filter((ing: any) => Number(ing.storeId) === Number(prodStoreId));
+    }
+    if (modalStoreFilter && modalStoreFilter !== 'ALL') {
+      return allIngredients.filter((ing: any) => Number(ing.storeId) === Number(modalStoreFilter));
+    }
+    return allIngredients;
+  }, [allIngredients, currentSelectedProduct, modalStoreFilter]);
 
   const currentActiveStoreId = useMemo(() => {
-    if (selectedStoreId && selectedStoreId !== 'ALL' && selectedStoreId !== 'CENTRAL') {
+    if (modalOpen && currentSelectedProduct?.storeId) {
+      return Number(currentSelectedProduct.storeId);
+    }
+    if (selectedStoreId && selectedStoreId !== 'ALL') {
       return Number(selectedStoreId);
     }
     return Number(currentSelectedProduct?.storeId || staffStores[0]?.id || 0);
-  }, [selectedStoreId, currentSelectedProduct, staffStores]);
+  }, [modalOpen, selectedStoreId, currentSelectedProduct, staffStores]);
 
   const activeStoreName = useMemo(() => {
-    if (selectedStoreId === 'CENTRAL') return 'เมนูใช้ทุกร้าน';
     if (!currentActiveStoreId) return null;
     return staffStores.find((s) => s.id === currentActiveStoreId)?.name || currentSelectedProduct?.store?.name || null;
-  }, [selectedStoreId, currentActiveStoreId, staffStores, currentSelectedProduct]);
+  }, [currentActiveStoreId, staffStores, currentSelectedProduct]);
 
   const storeBalancesMap = useMemo(() => {
     const map = new Map<number, number>();
@@ -252,9 +257,205 @@ function RecipesContent() {
   const [simRecipe, setSimRecipe] = useState<RecipeData | null>(null);
   const [simCups, setSimCups] = useState<number>(10);
 
+  // System categories extracted from all active ingredients + defaults
+  const systemCategories = useMemo(() => {
+    const set = new Set<string>([
+      'ผงเครื่องดื่ม / ชา / กาแฟ',
+      'นมและครีม',
+      'ไซรัปและน้ำเชื่อม',
+      'ท็อปปิ้งและไข่มุก',
+      'บรรจุภัณฑ์และแก้ว',
+      'ผลไม้และเบเกอรี่',
+      'อุปกรณ์และอื่นๆ',
+      'ทั่วไป',
+    ]);
+    allIngredients.forEach((ing: any) => {
+      if (ing?.category && typeof ing.category === 'string' && ing.category.trim()) {
+        set.add(ing.category.trim());
+      }
+    });
+    return Array.from(set);
+  }, [allIngredients]);
+
+  // System units extracted from all active ingredients + presets
+  const systemUnits = useMemo(() => {
+    const set = new Set<string>([
+      'กรัม',
+      'มล.',
+      'กิโลกรัม',
+      'ลิตร',
+      'ใบ',
+      'ชิ้น',
+      'ขวด',
+      'กล่อง',
+      'แพ็ค',
+      'หลอด',
+      'ซอง',
+      'ถุง',
+      'แก้ว',
+      'ฟอง',
+    ]);
+    allIngredients.forEach((ing: any) => {
+      if (ing?.unit && typeof ing.unit === 'string' && ing.unit.trim()) {
+        set.add(ing.unit.trim());
+      }
+    });
+    return Array.from(set);
+  }, [allIngredients]);
+
+  // Quick Add Ingredient Modal State (Add ingredient for store directly without leaving recipe modal)
+  const [isQuickAddIngOpen, setIsQuickAddIngOpen] = useState(false);
+  const [quickAddStoreId, setQuickAddStoreId] = useState<number | null>(null);
+  const [quickAddRowIdx, setQuickAddRowIdx] = useState<number | null>(null);
+  const [quickAddName, setQuickAddName] = useState('');
+  const [quickAddCode, setQuickAddCode] = useState('');
+  const [quickAddCategory, setQuickAddCategory] = useState('');
+  const [quickAddUnit, setQuickAddUnit] = useState('');
+  const [quickAddCost, setQuickAddCost] = useState('');
+  const [showNameSuggestions, setShowNameSuggestions] = useState(false);
+  const [showCategorySuggestions, setShowCategorySuggestions] = useState(false);
+  const [showUnitSuggestions, setShowUnitSuggestions] = useState(false);
+  const [quickAddSubmitting, setQuickAddSubmitting] = useState(false);
+  const [quickAddError, setQuickAddError] = useState<string | null>(null);
+
+  // Unique system ingredients template for Quick Add autocomplete
+  const systemIngredientTemplates = useMemo(() => {
+    const map = new Map<string, any>();
+    allIngredients.forEach((ing: any) => {
+      if (ing?.name && ing.name.trim()) {
+        const key = ing.name.trim().toLowerCase();
+        if (!map.has(key)) {
+          map.set(key, ing);
+        }
+      }
+    });
+    return Array.from(map.values());
+  }, [allIngredients]);
+
+  const filteredNameSuggestions = useMemo(() => {
+    const q = quickAddName.trim().toLowerCase();
+    if (!q) return []; // ยังไม่ต้องแสดงกล่อง ให้ผู้ใช้พิมพ์เองก่อน พอพิมพ์แล้วกล่องจะแสดงเอง
+    return systemIngredientTemplates.filter(
+      (ing: any) =>
+        ing.name.toLowerCase().includes(q) ||
+        (ing.code && ing.code.toLowerCase().includes(q)) ||
+        (ing.category && ing.category.toLowerCase().includes(q))
+    ).slice(0, 20);
+  }, [systemIngredientTemplates, quickAddName]);
+
+  const filteredCategories = useMemo(() => {
+    const q = quickAddCategory.trim().toLowerCase();
+    if (!q) return []; // ยังไม่ต้องแสดงกล่อง ให้ผู้ใช้พิมพ์เองก่อน
+    return systemCategories.filter((c) => c.toLowerCase().includes(q));
+  }, [systemCategories, quickAddCategory]);
+
+  const filteredUnits = useMemo(() => {
+    const q = quickAddUnit.trim().toLowerCase();
+    if (!q) return []; // ยังไม่ต้องแสดงกล่อง ให้ผู้ใช้พิมพ์เองก่อน
+    return systemUnits.filter((u) => u.toLowerCase().includes(q));
+  }, [systemUnits, quickAddUnit]);
+
+  const openQuickAddIngredientModal = (storeId?: number | null, defaultName: string = '', rowIdx: number | null = null) => {
+    const targetStore = storeId || (currentSelectedProduct?.storeId ? Number(currentSelectedProduct.storeId) : Number(modalStoreFilter !== 'ALL' ? modalStoreFilter : (staffStores[0]?.id || 1)));
+    setQuickAddStoreId(targetStore);
+    setQuickAddRowIdx(rowIdx);
+    setQuickAddName(defaultName);
+    const randSuffix = Math.floor(1000 + Math.random() * 9000);
+    setQuickAddCode(`ING-${randSuffix}`);
+    setQuickAddCategory('');
+    setQuickAddUnit('');
+    setQuickAddCost('');
+    setShowNameSuggestions(false);
+    setShowCategorySuggestions(false);
+    setShowUnitSuggestions(false);
+    setQuickAddError(null);
+    setIsQuickAddIngOpen(true);
+  };
+
+  const handleQuickAddIngredientSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickAddName.trim() || !quickAddCode.trim() || !quickAddUnit.trim()) {
+      setQuickAddError('กรุณากรอกชื่อวัตถุดิบ รหัสวัตถุดิบ และหน่วยนับ');
+      return;
+    }
+    if (!quickAddStoreId) {
+      setQuickAddError('กรุณาระบุร้านค้า');
+      return;
+    }
+
+    setQuickAddSubmitting(true);
+    setQuickAddError(null);
+
+    try {
+      const res = await fetch('/api/ingredients', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: quickAddCode.trim().toUpperCase(),
+          name: quickAddName.trim(),
+          category: quickAddCategory.trim() || 'ทั่วไป',
+          unit: quickAddUnit.trim(),
+          costPerUnit: parseFloat(quickAddCost) || 0,
+          currentStock: 0,
+          minStock: 0,
+          status: 'ACTIVE',
+          storeId: quickAddStoreId,
+        }),
+      });
+
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || 'เพิ่มวัตถุดิบไม่สำเร็จ');
+      }
+
+      const newIng = json.ingredient;
+
+      // Mutate recipe data to re-fetch all active ingredients
+      await mutate();
+
+      // If triggered from a specific row, auto-fill it!
+      if (quickAddRowIdx !== null && quickAddRowIdx >= 0) {
+        setRecipeFormItems((prev) => {
+          const next = [...prev];
+          if (next[quickAddRowIdx]) {
+            next[quickAddRowIdx] = {
+              ...next[quickAddRowIdx],
+              ingredientId: String(newIng.id),
+              customName: newIng.name,
+              unit: newIng.unit,
+            };
+          }
+          return next;
+        });
+      } else {
+        // Auto fill the first row that lacks ingredientId
+        setRecipeFormItems((prev) => {
+          const emptyIdx = prev.findIndex((r) => !r.ingredientId);
+          const targetIdx = emptyIdx !== -1 ? emptyIdx : 0;
+          const next = [...prev];
+          next[targetIdx] = {
+            ...next[targetIdx],
+            ingredientId: String(newIng.id),
+            customName: newIng.name,
+            unit: newIng.unit,
+          };
+          return next;
+        });
+      }
+
+      setIsQuickAddIngOpen(false);
+      setActiveRecipeSearchIdx(null);
+      showToast(`เพิ่มวัตถุดิบ "${newIng.name}" ให้ร้านเรียบร้อยแล้ว`);
+    } catch (err: any) {
+      setQuickAddError(err.message || 'เกิดข้อผิดพลาดในการบันทึกวัตถุดิบ');
+    } finally {
+      setQuickAddSubmitting(false);
+    }
+  };
+
   // Prevent background page scroll when modal is open (removes double scrollbars)
   useEffect(() => {
-    if (modalOpen || simRecipe) {
+    if (modalOpen || simRecipe || isQuickAddIngOpen) {
       document.body.style.overflow = 'hidden';
     } else {
       document.body.style.overflow = 'unset';
@@ -297,9 +498,7 @@ function RecipesContent() {
       const matchStore =
         !selectedStoreId ||
         selectedStoreId === 'ALL' ||
-        (selectedStoreId === 'CENTRAL' && !r.product.storeId) ||
-        String(r.product.storeId) === String(selectedStoreId) ||
-        (!r.product.storeId && selectedStoreId !== 'CENTRAL');
+        String(r.product.storeId) === String(selectedStoreId);
 
       return matchSearch && matchStore;
     });
@@ -308,10 +507,10 @@ function RecipesContent() {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
 
-  // Reset page when search changes
+  // Reset page when search or store filter changes
   useEffect(() => {
     setCurrentPage(1);
-  }, [search]);
+  }, [search, selectedStoreId]);
 
   // Paginated recipes (10 items per page)
   const paginatedRecipes = useMemo(() => {
@@ -323,7 +522,13 @@ function RecipesContent() {
   const openAddModal = (defaultProdId?: number) => {
     setEditingRecipe(null);
     setSelectedProductId(defaultProdId ? defaultProdId.toString() : '');
-    setModalStoreFilter(selectedStoreId && selectedStoreId !== 'ALL' ? selectedStoreId : 'ALL');
+    const targetProd = defaultProdId
+      ? (productsWithoutRecipe.find((p) => p.id === defaultProdId) || allProductsList.find((p) => p.id === defaultProdId))
+      : null;
+    const targetStore = targetProd?.storeId
+      ? String(targetProd.storeId)
+      : (selectedStoreId && selectedStoreId !== 'ALL' ? selectedStoreId : 'ALL');
+    setModalStoreFilter(targetStore);
     setDescription('');
     setUpdateProductCost(true);
     setRecipeFormItems([
@@ -339,6 +544,8 @@ function RecipesContent() {
   const openEditModal = (r: RecipeData) => {
     setEditingRecipe(r);
     setSelectedProductId(r.productId.toString());
+    const prodStore = r.product?.storeId ? String(r.product.storeId) : 'ALL';
+    setModalStoreFilter(prodStore);
     setDescription(r.description || '');
     setUpdateProductCost(true);
     setRecipeFormItems(
@@ -473,6 +680,23 @@ function RecipesContent() {
         throw new Error('กรุณาระบุวัตถุดิบและปริมาณที่ใช้อย่างน้อย 1 รายการ');
       }
 
+      // ตรวจสอบว่าวัตถุดิบทุกรายการต้องเป็นของร้านเดียวกันกับสินค้า
+      const targetStoreId = currentSelectedProduct?.storeId;
+      if (targetStoreId) {
+        for (const it of filledItems) {
+          const ing = allIngredients.find((i: any) => i.id.toString() === it.ingredientId);
+          if (ing && ing.storeId && Number(ing.storeId) !== Number(targetStoreId)) {
+            const prodStoreName = currentSelectedProduct.store?.name || staffStores.find((s) => s.id === targetStoreId)?.name || `ร้านรหัส ${targetStoreId}`;
+            const ingStoreName = ing.store?.name || staffStores.find((s) => s.id === ing.storeId)?.name || `ร้านรหัส ${ing.storeId}`;
+            const errorMsg = `วัตถุดิบ "${ing.name}" สังกัดร้าน "${ingStoreName}" ไม่ตรงกับสินค้าซึ่งสังกัดร้าน "${prodStoreName}" กรุณาเลือกเฉพาะวัตถุดิบของร้าน "${prodStoreName}"`;
+            setFormError(errorMsg);
+            await showErrorAlert('ร้านวัตถุดิบไม่ตรงกับร้านของสินค้า', errorMsg);
+            setSubmitting(false);
+            return;
+          }
+        }
+      }
+
 
 
       const payload = {
@@ -560,9 +784,20 @@ function RecipesContent() {
 
         {/* Action Header */}
         <div className="flex items-center justify-between gap-3">
-          <p className="text-xs text-slate-500 hidden sm:block">
-            กำหนดสัดส่วนวัตถุดิบและคำนวณต้นทุนมาตรฐาน (BOM) ต่อหน่วยสินค้า
-          </p>
+          <div className="flex items-center gap-3">
+            {(returnUrl || paramProductId) && (
+              <Link
+                href={returnUrl || '/admin/products'}
+                className="px-3 py-1.5 rounded-2xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 hover:text-slate-900 transition-colors flex items-center gap-1.5 text-xs font-bold shadow-2xs"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 text-slate-500" />
+                <span>กลับไปหน้าสินค้า</span>
+              </Link>
+            )}
+            <p className="text-xs text-slate-500 hidden sm:block">
+              กำหนดสัดส่วนวัตถุดิบและคำนวณต้นทุนมาตรฐาน (BOM) ต่อหน่วยสินค้า
+            </p>
+          </div>
           <div className="flex items-center gap-2.5 ml-auto">
             <button
               onClick={() => loadRecipes(true)}
@@ -580,88 +815,60 @@ function RecipesContent() {
                 className="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white font-bold text-xs flex items-center gap-2 shadow-md shadow-emerald-700/20 cursor-pointer transition-all"
               >
                 <Plus className="w-4 h-4" />
-                <span>+ กำหนดสูตรสินค้าใหม่</span>
+                <span>กำหนดสูตรสินค้าใหม่</span>
               </button>
             )}
           </div>
         </div>
 
-        {/* Products Without Recipe Banner (If any) */}
+        {/* Products Without Recipe Banner (Compact 1-Line with Searchable Dropdown Box) */}
         {productsWithoutRecipe.length > 0 && (
-          <div className="p-4 rounded-3xl bg-amber-50/80 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900">
-            <div className="flex items-center gap-2.5">
-              <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0" />
-              <div>
-                <span className="font-bold">มีสินค้า {productsWithoutRecipe.length} รายการ ที่ยังไม่ได้กำหนดสูตรวัตถุดิบ:</span>{' '}
-                <span className="text-amber-800">
-                  {productsWithoutRecipe.map((p) => p.name).join(', ')}
-                </span>
+          <div className="px-4 py-3 rounded-2xl bg-amber-50/90 border border-amber-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900 shadow-2xs">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="font-bold text-amber-950">
+                  มีสินค้า {productsWithoutRecipe.length} รายการ ที่ยังไม่ได้กำหนดสูตรวัตถุดิบ
+                </div>
+                <p className="text-[11px] text-amber-700 truncate">
+                  คลิกเลือกสินค้าจากกล่องด้านขวาเพื่อกำหนดสูตรการผลิต (BOM) ได้ทันที
+                </p>
               </div>
             </div>
-            <button
-              onClick={() => openAddModal(productsWithoutRecipe[0]?.id)}
-              className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs self-start sm:self-auto cursor-pointer shadow-xs"
-            >
-              + เพิ่มสูตรให้ {productsWithoutRecipe[0]?.name}
-            </button>
+
+            <div className="w-full sm:w-80 shrink-0">
+              <SearchableSelect
+                icon="category"
+                searchPlaceholder="ค้นหาชื่อเมนู หรือร้านค้า..."
+                value=""
+                onChange={(val) => {
+                  if (val) openAddModal(Number(val));
+                }}
+                options={[
+                  {
+                    value: '',
+                    label: `+ เลือกสินค้าเพื่อเพิ่มสูตร (${productsWithoutRecipe.length} รายการ)`,
+                  },
+                  ...productsWithoutRecipe.map((p) => {
+                    const storeName =
+                      p.store?.name ||
+                      staffStores.find((s) => s.id === p.storeId)?.name ||
+                      'ทุกร้านค้า';
+                    return {
+                      value: String(p.id),
+                      label: `${p.name} [${storeName}]`,
+                    };
+                  }),
+                ]}
+                className="w-full"
+              />
+            </div>
           </div>
         )}
 
-        {/* Store Selection Tabs */}
-        <div className="flex">
-          <div className="w-fit max-w-full inline-flex items-center gap-1.5 p-1.5 bg-slate-100/90 rounded-2xl overflow-x-auto border border-slate-200">
-            <div className="px-3 py-1.5 text-xs font-bold text-slate-500 flex items-center shrink-0">
-              <span>เลือกร้านค้า:</span>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setSelectedStoreId('ALL')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
-                selectedStoreId === 'ALL'
-                  ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-              }`}
-            >
-              สูตรทั้งหมด ({recipes.length})
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSelectedStoreId('CENTRAL')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
-                selectedStoreId === 'CENTRAL'
-                  ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-              }`}
-            >
-              <Store className="w-3.5 h-3.5" />
-              เมนูใช้ทุกร้าน ({recipes.filter((r) => !r.product.storeId).length})
-            </button>
-
-            {staffStores.map((st) => {
-              const count = recipes.filter((r) => r.product.storeId === st.id || !r.product.storeId).length;
-              const isSelected = selectedStoreId === String(st.id);
-              return (
-                <button
-                  key={st.id}
-                  type="button"
-                  onClick={() => setSelectedStoreId(String(st.id))}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
-                    isSelected
-                      ? 'bg-emerald-600 text-white shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                  }`}
-                >
-                  <Store className="w-3.5 h-3.5" />
-                  {st.name} ({count})
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Search & Store Filter Bar */}
+        {/* Search & Store Filter Bar (1-Box Searchable Store Dropdown) */}
         <div className="bg-white p-3.5 sm:p-4 rounded-3xl border border-slate-200 shadow-2xs flex flex-col md:flex-row items-center justify-between gap-3">
           <div className="relative w-full max-w-md">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -675,21 +882,25 @@ function RecipesContent() {
           </div>
 
           <div className="flex items-center gap-3 w-full md:w-auto justify-between md:justify-end">
-            {/* Store Dropdown Filter */}
+            {/* Store Searchable Dropdown Filter */}
             {staffStores.length > 0 && (
-              <select
+              <SearchableSelect
+                icon="store"
+                defaultValue="ALL"
+                prefixLabel="เลือกร้านค้า:"
+                searchPlaceholder="ค้นหาร้านค้า..."
                 value={selectedStoreId}
-                onChange={(e) => setSelectedStoreId(e.target.value)}
-                className="px-3.5 py-2 text-xs rounded-xl border border-slate-200 bg-emerald-50/70 text-emerald-950 font-bold focus:outline-none cursor-pointer"
-              >
-                <option value="ALL">สูตรทั้งหมด ({recipes.length})</option>
-                <option value="CENTRAL">เมนูใช้ทุกร้าน ({recipes.filter((r) => !r.product.storeId).length})</option>
-                {staffStores.map((st) => (
-                  <option key={st.id} value={st.id}>
-                    ร้าน: {st.name}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setSelectedStoreId(val)}
+                options={[
+                  { value: 'ALL', label: 'สูตรทั้งหมด', count: recipes.length },
+                  ...staffStores.map((st) => ({
+                    value: String(st.id),
+                    label: st.name,
+                    count: recipes.filter((r) => r.product.storeId === st.id).length,
+                  })),
+                ]}
+                className="w-full sm:w-68"
+              />
             )}
 
             <div className="text-xs font-semibold text-slate-500 whitespace-nowrap">
@@ -741,17 +952,10 @@ function RecipesContent() {
                           <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-200/70 text-slate-600">
                             {recipe.product.category}
                           </span>
-                          {recipe.product.store ? (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 flex items-center gap-1">
-                              <Store className="w-3 h-3 text-amber-600" />
-                              <span>เฉพาะร้าน: {recipe.product.store.name}</span>
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200 flex items-center gap-1">
-                              <Store className="w-3 h-3 text-blue-600" />
-                              <span>ทุกร้านค้า</span>
-                            </span>
-                          )}
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 flex items-center gap-1">
+                            <Store className="w-3 h-3 text-amber-600" />
+                            <span>ร้าน: {recipe.product.store?.name || staffStores.find((s) => s.id === recipe.product.storeId)?.name || 'ไม่ระบุร้าน'}</span>
+                          </span>
                         </div>
                         <h3 className="text-lg font-black text-slate-800 mt-1 flex items-center gap-2">
                           <span>{recipe.product.name}</span>
@@ -917,107 +1121,118 @@ function RecipesContent() {
             <form onSubmit={handleSubmit} className="mt-5 space-y-4">
               {/* Product Selection with Store Filter */}
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-xs font-bold text-slate-700">
-                    เลือกสินค้าที่ต้องการผูกสูตร <span className="text-red-500">*</span>
-                  </label>
-                  {!editingRecipe && !paramProductId && (
-                    <span className="text-[11px] text-slate-400">
-                      มีสินค้าที่ยังไม่มีสูตร {modalFilteredProducts.length} รายการ
-                    </span>
-                  )}
-                </div>
-
-                {/* Filter Products by Store (Tabs inside Modal) */}
-                {!editingRecipe && !paramProductId && (
-                  <div className="mb-2.5">
-                    <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100/90 rounded-2xl border border-slate-200 w-fit max-w-full overflow-x-auto">
-                      <div className="px-2.5 py-1 text-xs font-bold text-slate-500 shrink-0">
-                        เลือกร้านค้า:
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setModalStoreFilter('ALL')}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-                          modalStoreFilter === 'ALL'
-                            ? 'bg-emerald-600 text-white shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                        }`}
-                      >
-                        สินค้าทั้งหมด ({productsWithoutRecipe.length})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setModalStoreFilter('CENTRAL')}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1 cursor-pointer ${
-                          modalStoreFilter === 'CENTRAL'
-                            ? 'bg-emerald-600 text-white shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                        }`}
-                      >
-                        <Store className="w-3 h-3" />
-                        <span>เมนูใช้ทุกร้าน ({productsWithoutRecipe.filter((p) => !p.storeId).length})</span>
-                      </button>
-                      {staffStores.map((st) => {
-                        const count = productsWithoutRecipe.filter((p) => p.storeId === st.id).length;
-                        const isSelected = modalStoreFilter === String(st.id);
-                        return (
-                          <button
-                            key={st.id}
-                            type="button"
-                            onClick={() => setModalStoreFilter(String(st.id))}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1 cursor-pointer ${
-                              isSelected
-                                ? 'bg-emerald-600 text-white shadow-sm'
-                                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                            }`}
-                          >
-                            <Store className="w-3 h-3" />
-                            <span>{st.name} ({count})</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
                 {editingRecipe ? (
-                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 font-bold text-slate-800 text-xs flex items-center justify-between">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span>{editingRecipe.product.name} ({editingRecipe.product.code})</span>
-                      {editingRecipe.product.store ? (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 flex items-center gap-1">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      สินค้าที่กำลังแก้ไขสูตร
+                    </label>
+                    <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 font-bold text-slate-800 text-xs flex items-center justify-between">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span>{editingRecipe.product.name} ({editingRecipe.product.code})</span>
+                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 flex items-center gap-1">
                           <Store className="w-3 h-3 text-amber-600" />
-                          <span>เฉพาะร้าน: {editingRecipe.product.store.name}</span>
+                          <span>ร้าน: {editingRecipe.product.store?.name || staffStores.find((s) => s.id === editingRecipe.product.storeId)?.name || 'ไม่ระบุร้าน'}</span>
                         </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-800 border border-blue-200 flex items-center gap-1">
-                          <Store className="w-3 h-3 text-blue-600" />
-                          <span>ทุกร้านค้า</span>
-                        </span>
-                      )}
+                      </div>
+                      <span className="text-emerald-700 font-mono">฿{Number(editingRecipe.product.price).toFixed(2)}</span>
                     </div>
-                    <span className="text-emerald-700">฿{Number(editingRecipe.product.price).toFixed(2)}</span>
                   </div>
                 ) : (
-                  <select
-                    required
-                    value={selectedProductId}
-                    onChange={(e) => setSelectedProductId(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white font-medium"
-                  >
-                    <option value="">-- กรุณาเลือกสินค้า ({modalFilteredProducts.length} รายการที่ยังไม่มีสูตร) --</option>
-                    {modalFilteredProducts.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({p.code}) - ฿{Number(p.price).toFixed(2)} {p.store ? `[เฉพาะร้าน: ${p.store.name}]` : '[🏪 ทุกร้านค้า]'}
-                      </option>
-                    ))}
-                    {selectedProductId && !modalFilteredProducts.some((p) => p.id?.toString() === selectedProductId) && (
-                      <option value={selectedProductId}>
-                        สินค้าที่เลือก (#{selectedProductId})
-                      </option>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-1">
+                    {/* Column 1: Store Filter Dropdown */}
+                    {!paramProductId && (
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
+                          <span className="flex items-center gap-1.5">
+                            <Store className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>กรองตามร้านค้า</span>
+                          </span>
+                          <span className="text-[11px] text-slate-400 font-normal">
+                            ({staffStores.length} ร้าน)
+                          </span>
+                        </label>
+                        <SearchableSelect
+                          options={[
+                            {
+                              value: 'ALL',
+                              label: `ทุกร้านค้า (${productsWithoutRecipe.length})`,
+                            },
+                            ...staffStores.map((st) => ({
+                              value: String(st.id),
+                              label: `🏪 ${st.name}`,
+                              count: productsWithoutRecipe.filter((p) => p.storeId === st.id).length,
+                            })),
+                          ]}
+                          value={modalStoreFilter || 'ALL'}
+                          onChange={(val) => {
+                            setModalStoreFilter(val);
+                            const storeProds = productsWithoutRecipe.filter(
+                              (p) => val === 'ALL' || String(p.storeId) === String(val)
+                            );
+                            if (storeProds.length > 0) {
+                              setSelectedProductId(String(storeProds[0].id));
+                            } else {
+                              setSelectedProductId('');
+                            }
+                          }}
+                          searchPlaceholder="พิมพ์ชื่อร้านเพื่อค้นหา..."
+                          className="w-full"
+                        />
+                      </div>
                     )}
-                  </select>
+
+                    {/* Column 2: Product Select Dropdown */}
+                    <div className={paramProductId ? 'sm:col-span-2' : ''}>
+                      <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
+                        <span className="flex items-center gap-1.5">
+                          <Coffee className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>เลือกสินค้าที่ต้องการผูกสูตร</span>
+                          <span className="text-red-500">*</span>
+                        </span>
+                        <span className="text-[11px] text-slate-400 font-normal">
+                          (ยังไม่มีสูตร {modalFilteredProducts.length} รายการ)
+                        </span>
+                      </label>
+                      <SearchableSelect
+                        options={[
+                          ...(modalFilteredProducts.length === 0
+                            ? [{ value: '', label: '-- ไม่พบสินค้าที่ยังไม่มีสูตรในร้านนี้ --' }]
+                            : []),
+                          ...modalFilteredProducts.map((p) => ({
+                            value: String(p.id),
+                            label: `${p.name} (${p.code}) - ฿${Number(p.price).toFixed(2)} [ร้าน: ${p.store?.name || staffStores.find((s) => s.id === p.storeId)?.name || 'ส่วนกลาง'}]`,
+                          })),
+                          ...(selectedProductId && !modalFilteredProducts.some((p) => p.id?.toString() === selectedProductId)
+                            ? [{ value: selectedProductId, label: `สินค้าที่เลือก (#${selectedProductId})` }]
+                            : []),
+                        ]}
+                        value={selectedProductId}
+                        onChange={(newProdId) => {
+                          setSelectedProductId(newProdId);
+                          const selectedProd =
+                            productsWithoutRecipe.find((p) => p.id?.toString() === newProdId) ||
+                            allProductsList.find((p) => p.id?.toString() === newProdId);
+                          if (selectedProd?.storeId) {
+                            const storeIdStr = String(selectedProd.storeId);
+                            setModalStoreFilter(storeIdStr);
+                            setRecipeFormItems((prev) =>
+                              prev.map((it) => {
+                                if (!it.ingredientId) return it;
+                                const ing = allIngredients.find((i: any) => i.id.toString() === it.ingredientId);
+                                if (ing && ing.storeId && Number(ing.storeId) !== Number(selectedProd.storeId)) {
+                                  return { ingredientId: '', customName: '', quantity: '', unit: '' };
+                                }
+                                return it;
+                              })
+                            );
+                          }
+                        }}
+                        icon="category"
+                        searchPlaceholder="พิมพ์ชื่อสินค้า หรือรหัสสินค้า..."
+                        className="w-full"
+                      />
+                    </div>
+                  </div>
                 )}
 
                 {/* Selected Product Card Banner */}
@@ -1030,17 +1245,10 @@ function RecipesContent() {
                       <div>
                         <div className="font-bold text-slate-900 text-sm flex items-center gap-2 flex-wrap">
                           <span>{currentSelectedProduct.name}</span>
-                          {currentSelectedProduct.store ? (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 flex items-center gap-1">
-                              <Store className="w-3 h-3 text-amber-700" />
-                              <span>เฉพาะร้าน: {currentSelectedProduct.store.name}</span>
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-900 border border-blue-300 flex items-center gap-1">
-                              <Store className="w-3 h-3 text-blue-700" />
-                              <span>ทุกร้านค้า</span>
-                            </span>
-                          )}
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 flex items-center gap-1">
+                            <Store className="w-3 h-3 text-amber-700" />
+                            <span>ร้าน: {currentSelectedProduct.store?.name || staffStores.find((s) => s.id === currentSelectedProduct.storeId)?.name || 'ไม่ระบุร้าน'}</span>
+                          </span>
                         </div>
                         <div className="text-[11px] text-slate-500 font-mono mt-0.5">
                           รหัส: {currentSelectedProduct.code} {currentSelectedProduct.category ? `• หมวดหมู่: ${currentSelectedProduct.category}` : ''}
@@ -1073,6 +1281,29 @@ function RecipesContent() {
 
               {/* Ingredients Section */}
               <div className="space-y-3 pt-2">
+                {/* Notice if this store has no ingredients */}
+                {currentSelectedProduct?.storeId && modalAvailableIngredients.length === 0 && (
+                  <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between gap-3 animate-in fade-in">
+                    <div className="flex items-center gap-2.5">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                      <div>
+                        <span className="font-bold">ร้านนี้ยังไม่มีรายการวัตถุดิบในระบบ:</span>{' '}
+                        <span>
+                          ร้าน &ldquo;{currentSelectedProduct.store?.name || staffStores.find((s) => s.id === currentSelectedProduct.storeId)?.name}&rdquo; ยังไม่มีวัตถุดิบ กรุณาเพิ่มวัตถุดิบให้ร้านนี้ก่อน
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openQuickAddIngredientModal(currentSelectedProduct.storeId)}
+                      className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white font-bold text-xs shrink-0 cursor-pointer shadow-md shadow-emerald-700/20 inline-flex items-center gap-1.5 transition-all"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>+ เพิ่มวัตถุดิบให้ร้านนี้</span>
+                    </button>
+                  </div>
+                )}
+
                 {/* Header */}
                 <div className="flex items-center justify-between pb-1">
                   <div className="flex items-center gap-2">
@@ -1171,7 +1402,7 @@ function RecipesContent() {
                                             ...copy[idx],
                                             ingredientId: String(exactMatch.id),
                                             customName: exactMatch.name,
-                                            unit: exactMatch.unit || copy[idx].unit || 'กรัม',
+                                            unit: exactMatch.unit || copy[idx].unit || '',
                                           };
                                           return copy;
                                         });
@@ -1182,13 +1413,14 @@ function RecipesContent() {
                                             ...copy[idx],
                                             ingredientId: '',
                                             customName: val,
-                                            unit: copy[idx].unit || 'กรัม',
+                                            unit: copy[idx].unit || '',
                                           };
                                           return copy;
                                         });
                                       }
                                       openSearchForIdx(idx, e.currentTarget);
                                     }}
+                                    onFocus={(e) => openSearchForIdx(idx, e.currentTarget)}
                                     onClick={(e) => openSearchForIdx(idx, e.currentTarget)}
                                     placeholder="พิมพ์ชื่อวัตถุดิบเพื่อค้นหาในระบบ..."
                                     className="w-full pl-8 pr-14 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-white font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
@@ -1234,7 +1466,7 @@ function RecipesContent() {
                                     const hasExactIdMatch = Boolean(item.ingredientId && selectedIng && item.customName === selectedIng.name);
                                     const searchKeyword = hasExactIdMatch ? '' : (item.customName || '').trim().toLowerCase();
 
-                                    const ingredientSource = modalAvailableIngredients.length > 0 ? modalAvailableIngredients : allIngredients;
+                                    const ingredientSource = modalAvailableIngredients;
                                     const filtered = ingredientSource.filter(
                                       (ing: any) =>
                                         !searchKeyword ||
@@ -1257,7 +1489,7 @@ function RecipesContent() {
                                         {/* Header */}
                                         <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-100 text-xs font-bold text-slate-600 flex items-center justify-between shrink-0">
                                           <div className="flex items-center gap-2">
-                                            <span className="text-[11px] font-black text-slate-700">รายการวัตถุดิบในระบบ</span>
+                                            <span className="text-[11px] font-black text-slate-700">รายการวัตถุดิบของร้าน</span>
                                             <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold font-mono">
                                               {filtered.length} รายการ
                                             </span>
@@ -1284,11 +1516,36 @@ function RecipesContent() {
                                                 <AlertCircle className="w-5 h-5" />
                                               </div>
                                               <div className="font-bold text-slate-800 text-sm">
-                                                ไม่มีชื่อวัตถุดิบนี้ในระบบ
+                                                {ingredientSource.length === 0
+                                                  ? 'ร้านนี้ยังไม่มีรายการวัตถุดิบในระบบ'
+                                                  : 'ไม่มีชื่อวัตถุดิบนี้ในร้านที่เลือก'}
                                               </div>
                                               <p className="text-[11px] text-slate-400 max-w-xs leading-relaxed">
-                                                ไม่พบวัตถุดิบ &ldquo;<strong className="text-slate-700">{item.customName || searchKeyword}</strong>&rdquo; ในระบบ (ไม่สามารถเพิ่มวัตถุดิบใหม่จากหน้านี้ได้)
+                                                {ingredientSource.length === 0 ? (
+                                                  <>
+                                                    ร้าน &ldquo;<strong className="text-slate-700">{currentSelectedProduct?.store?.name || activeStoreName || 'ที่เลือก'}</strong>&rdquo; ยังไม่มีวัตถุดิบในระบบ
+                                                  </>
+                                                ) : (
+                                                  <>
+                                                    ไม่พบวัตถุดิบ &ldquo;<strong className="text-slate-700">{item.customName || searchKeyword}</strong>&rdquo; ในร้านนี้ (วัตถุดิบต้องสังกัดร้านเดียวกันกับสินค้า)
+                                                  </>
+                                                )}
                                               </p>
+                                              <button
+                                                type="button"
+                                                onMouseDown={(e) => {
+                                                  e.preventDefault();
+                                                  openQuickAddIngredientModal(
+                                                    currentSelectedProduct?.storeId || currentActiveStoreId,
+                                                    item.customName || searchKeyword,
+                                                    idx
+                                                  );
+                                                }}
+                                                className="mt-2.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs transition-all"
+                                              >
+                                                <Plus className="w-3.5 h-3.5" />
+                                                <span>+ เพิ่มวัตถุดิบใหม่ให้ร้านนี้ทันที</span>
+                                              </button>
                                             </div>
                                           ) : (
                                             filtered.map((ing: any) => {
@@ -1331,7 +1588,7 @@ function RecipesContent() {
                                                       </span>
                                                       <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-medium border border-amber-200 text-[10px] flex items-center gap-0.5">
                                                         <Store className="w-2.5 h-2.5 text-amber-600" />
-                                                        <span>ร้าน: {(ing.store || staffStores[0])?.name || 'หน้าร้าน'}</span>
+                                                        <span>ร้าน: {ing.store?.name || staffStores.find((s) => s.id === ing.storeId)?.name || 'ไม่ระบุร้าน'}</span>
                                                       </span>
                                                       {ing.category && (
                                                         <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 font-medium border border-emerald-200/60 text-[10px]">
@@ -1459,8 +1716,8 @@ function RecipesContent() {
                                         }`}
                                       />
                                       {isOverStock && (
-                                        <div className="mt-1 text-[10px] font-bold text-red-600 text-center">
-                                          เกินสต็อก ({availStock.toLocaleString()} {selectedIng.unit})
+                                        <div className="mt-1 text-[10px] font-bold text-amber-600 text-center">
+                                          สต็อกปัจจุบันไม่เพียงพอ ({availStock.toLocaleString()} {selectedIng.unit})
                                         </div>
                                       )}
                                     </div>
@@ -1620,7 +1877,8 @@ function RecipesContent() {
                 <div className="divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden text-xs">
                   {simRecipe.items.map((item) => {
                     const requiredQty = Number(item.quantity) * simCups;
-                    const recStoreList = (currentActiveStoreId && swrData?.storeBalances?.[currentActiveStoreId]) || [];
+                    const simStoreId = simRecipe.product.storeId || simRecipe.product.store?.id || currentActiveStoreId;
+                    const recStoreList = (simStoreId && swrData?.storeBalances?.[simStoreId]) || [];
                     const recStoreItem = recStoreList.find((b: any) => b.ingredientId === item.ingredient.id);
                     const stock = recStoreItem ? Number(recStoreItem.expectedStock) : 0;
                     const isEnough = stock >= requiredQty;
@@ -1677,6 +1935,394 @@ function RecipesContent() {
                 ปิดหน้าต่าง
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* QUICK ADD INGREDIENT MODAL (Direct in-page ingredient creation for this store) */}
+      {isQuickAddIngOpen && (
+        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs z-60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-7 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150 max-h-[92vh] overflow-y-auto">
+            {/* Header */}
+            <div className="flex items-center justify-between pb-3.5 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center shadow-xs">
+                  <Plus className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-900">
+                    เพิ่มวัตถุดิบใหม่เข้าคลังร้านค้า
+                  </h3>
+                  <div className="flex items-center gap-1.5 mt-0.5 text-xs text-slate-500">
+                    <Store className="w-3.5 h-3.5 text-slate-400" />
+                    <span>
+                      ร้าน: <strong className="text-emerald-700">{staffStores.find((s) => s.id === quickAddStoreId)?.name || 'ไม่ระบุร้าน'}</strong>
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsQuickAddIngOpen(false)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Error banner */}
+            {quickAddError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2 mt-3">
+                <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
+                <span>{quickAddError}</span>
+              </div>
+            )}
+
+            {/* Form */}
+            <form onSubmit={handleQuickAddIngredientSubmit} className="space-y-3.5 mt-4">
+              {/* Ingredient Name with real-time system suggestions */}
+              <div className="relative">
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-slate-700">
+                    ชื่อวัตถุดิบ <span className="text-red-500">*</span>
+                  </label>
+                  {systemIngredientTemplates.length > 0 && (
+                    <span className="text-[10px] text-slate-400 font-medium">
+                      {systemIngredientTemplates.length} รายการในระบบ
+                    </span>
+                  )}
+                </div>
+                <div className="relative">
+                  <input
+                    type="text"
+                    required
+                    placeholder="พิมพ์ชื่อวัตถุดิบเพื่อค้นหาในระบบหรือเพิ่มใหม่..."
+                    value={quickAddName}
+                    onFocus={() => {
+                      if (quickAddName.trim()) setShowNameSuggestions(true);
+                    }}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setQuickAddName(val);
+                      setShowNameSuggestions(Boolean(val.trim()));
+                    }}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white font-medium pr-7"
+                    autoFocus
+                  />
+                  {quickAddName && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickAddName('');
+                        setShowNameSuggestions(false);
+                      }}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs px-1 cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+
+                {/* Suggestions Dropdown for Name */}
+                {showNameSuggestions && filteredNameSuggestions.length > 0 && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-10"
+                      onClick={() => setShowNameSuggestions(false)}
+                    />
+                    <div className="absolute left-0 right-0 top-full mt-1 max-h-52 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl z-20 py-1 divide-y divide-slate-100">
+                      <div className="px-3 py-1.5 text-[10px] font-bold text-slate-500 uppercase tracking-wider bg-slate-50 flex items-center justify-between">
+                        <span>วัตถุดิบในระบบ ({filteredNameSuggestions.length})</span>
+                        <span className="text-[9px] text-emerald-600 font-bold">คลิกเพื่อดึงข้อมูล</span>
+                      </div>
+                      {filteredNameSuggestions.map((ing: any) => (
+                        <button
+                          key={ing.id || ing.name}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setQuickAddName(ing.name);
+                            if (ing.category) setQuickAddCategory(ing.category);
+                            if (ing.unit) setQuickAddUnit(ing.unit);
+                            if (ing.costPerUnit) setQuickAddCost(String(ing.costPerUnit));
+                            setShowNameSuggestions(false);
+                          }}
+                          className="w-full text-left px-3 py-2 hover:bg-emerald-50/80 transition-colors flex items-center justify-between cursor-pointer group"
+                        >
+                          <div className="flex flex-col min-w-0 pr-2">
+                            <span className="text-xs font-bold text-slate-800 group-hover:text-emerald-700 truncate">
+                              {ing.name}
+                            </span>
+                            <div className="flex items-center gap-2 mt-0.5 text-[10px] text-slate-400">
+                              <span className="font-mono">{ing.code}</span>
+                              {ing.category && (
+                                <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600">
+                                  {ing.category}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[11px] font-bold border border-emerald-200">
+                              {ing.unit || 'ไม่ระบุหน่วย'}
+                            </span>
+                            {Number(ing.costPerUnit) > 0 && (
+                              <div className="text-[10px] text-slate-400 mt-0.5 font-mono">
+                                ฿{Number(ing.costPerUnit).toFixed(2)}
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Code & Cost */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-bold text-slate-700">
+                      รหัสวัตถุดิบ <span className="text-red-500">*</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setQuickAddCode(`ING-${Math.floor(1000 + Math.random() * 9000)}`)}
+                      className="text-[10px] text-emerald-600 hover:underline font-bold"
+                    >
+                      สุ่มใหม่
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    placeholder="เช่น ING-001"
+                    value={quickAddCode}
+                    onChange={(e) => setQuickAddCode(e.target.value.toUpperCase())}
+                    className="w-full px-3 py-2 text-xs font-mono font-bold rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-slate-50 uppercase"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    ต้นทุน/หน่วย (฿)
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    placeholder="0.00"
+                    value={quickAddCost}
+                    onChange={(e) => setQuickAddCost(e.target.value)}
+                    className="w-full px-3 py-2 text-xs text-right font-mono rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white"
+                  />
+                </div>
+              </div>
+
+              {/* Category with real-time system suggestions */}
+              <div className="relative">
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-slate-700">
+                    หมวดหมู่
+                  </label>
+                  <span className="text-[10px] text-slate-400 font-medium">
+                    {systemCategories.length} หมวดในระบบ
+                  </span>
+                </div>
+                <div className="relative">
+                  <input
+                    type="text"
+                    placeholder="พิมพ์เพื่อค้นหาหรือระบุหมวดหมู่..."
+                    value={quickAddCategory}
+                    onFocus={() => {
+                      if (quickAddCategory.trim()) setShowCategorySuggestions(true);
+                    }}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setQuickAddCategory(val);
+                      setShowCategorySuggestions(Boolean(val.trim()));
+                    }}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white pr-7"
+                  />
+                  {quickAddCategory && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickAddCategory('');
+                        setShowCategorySuggestions(false);
+                      }}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs px-1"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+
+                {/* Suggestions Dropdown */}
+                {showCategorySuggestions && filteredCategories.length > 0 && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-10"
+                      onClick={() => setShowCategorySuggestions(false)}
+                    />
+                    <div className="absolute left-0 right-0 top-full mt-1 max-h-40 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl z-20 py-1 divide-y divide-slate-50">
+                      <div className="px-2.5 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider bg-slate-50">
+                        หมวดหมู่ในระบบ ({filteredCategories.length})
+                      </div>
+                      {filteredCategories.map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setQuickAddCategory(cat);
+                            setShowCategorySuggestions(false);
+                          }}
+                          className={`w-full text-left px-3 py-1.5 text-xs hover:bg-emerald-50 hover:text-emerald-800 transition-colors flex items-center justify-between cursor-pointer ${
+                            quickAddCategory === cat ? 'bg-emerald-50 font-bold text-emerald-700' : 'text-slate-700'
+                          }`}
+                        >
+                          <span>{cat}</span>
+                          {quickAddCategory === cat && <Check className="w-3.5 h-3.5 text-emerald-600" />}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Unit with real-time system suggestions */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-slate-700">
+                    หน่วยนับ (Unit) <span className="text-red-500">*</span>
+                  </label>
+                  <span className="text-[10px] text-slate-400 font-medium">
+                    {systemUnits.length} หน่วยในระบบ
+                  </span>
+                </div>
+                <div className="relative">
+                  <input
+                    type="text"
+                    required
+                    placeholder="พิมพ์เพื่อค้นหาหรือเลือกหน่วยนับ..."
+                    value={quickAddUnit}
+                    onFocus={() => {
+                      if (quickAddUnit.trim()) setShowUnitSuggestions(true);
+                    }}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setQuickAddUnit(val);
+                      setShowUnitSuggestions(Boolean(val.trim()));
+                    }}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white font-medium pr-7"
+                  />
+                  {quickAddUnit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickAddUnit('');
+                        setShowUnitSuggestions(false);
+                      }}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs px-1"
+                    >
+                      ✕
+                    </button>
+                  )}
+
+                  {/* Drop-up Suggestions Dropdown (Opens above input so it is never hidden by bottom of modal) */}
+                  {showUnitSuggestions && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-20"
+                        onClick={() => setShowUnitSuggestions(false)}
+                      />
+                      <div className="absolute left-0 right-0 bottom-full mb-1.5 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-2xl shadow-2xl z-30 py-1 divide-y divide-slate-100 ring-2 ring-emerald-500/10 animate-in fade-in zoom-in-95 duration-100">
+                        <div className="px-3 py-1.5 text-[10px] font-bold text-slate-500 uppercase tracking-wider bg-slate-50 flex items-center justify-between">
+                          <span>หน่วยนับในระบบ ({filteredUnits.length})</span>
+                          <span className="text-[9px] text-emerald-600 font-bold">คลิกเพื่อเลือก</span>
+                        </div>
+                        {filteredUnits.length > 0 ? (
+                          filteredUnits.map((u) => (
+                            <button
+                              key={u}
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                setQuickAddUnit(u);
+                                setShowUnitSuggestions(false);
+                              }}
+                              className={`w-full text-left px-3 py-2 text-xs hover:bg-emerald-50 hover:text-emerald-800 transition-colors flex items-center justify-between cursor-pointer ${
+                                quickAddUnit === u ? 'bg-emerald-50 font-bold text-emerald-700' : 'text-slate-700'
+                              }`}
+                            >
+                              <span>{u}</span>
+                              {quickAddUnit === u && <Check className="w-3.5 h-3.5 text-emerald-600" />}
+                            </button>
+                          ))
+                        ) : (
+                          <div className="p-3 text-xs text-slate-500 flex items-center justify-between">
+                            <span>ใช้หน่วยนับใหม่: <strong className="text-emerald-700 font-bold">"{quickAddUnit}"</strong></span>
+                            <span className="text-[10px] text-slate-400">(พิมพ์บันทึกได้ทันที)</span>
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Quick Unit Badges */}
+                <div className="flex items-center gap-1.5 mt-2 overflow-x-auto pb-0.5">
+                  <span className="text-[10px] font-bold text-slate-400 shrink-0">ยอดนิยม:</span>
+                  {['กรัม', 'มล.', 'ชิ้น', 'ซอง', 'แก้ว', 'ฟอง', 'กก.', 'ลิตร'].map((u) => (
+                    <button
+                      key={u}
+                      type="button"
+                      onClick={() => {
+                        setQuickAddUnit(u);
+                        setShowUnitSuggestions(false);
+                      }}
+                      className={`px-2 py-0.5 text-[11px] font-bold rounded-lg border transition-all cursor-pointer shrink-0 ${
+                        quickAddUnit === u
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                          : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
+                      }`}
+                    >
+                      {u}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="pt-3.5 border-t border-slate-100 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setIsQuickAddIngOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold hover:bg-slate-50 cursor-pointer"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="submit"
+                  disabled={quickAddSubmitting}
+                  className="px-5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white font-bold text-xs shadow-md shadow-emerald-700/20 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {quickAddSubmitting ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>กำลังบันทึก...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>บันทึกและใช้วัตถุดิบนี้</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

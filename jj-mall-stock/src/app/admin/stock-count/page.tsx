@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import useSWR from 'swr';
+import useSWR, { mutate as globalMutate } from 'swr';
 import Pagination from '@/components/Pagination';
 import {
   ClipboardCheck,
@@ -38,6 +38,7 @@ interface Ingredient {
   currentStock: number;
   costPerUnit: number;
   minStock: number;
+  storeId?: number | null;
 }
 
 interface StaffStore {
@@ -162,23 +163,29 @@ export default function AdminStockCountPage() {
     };
   }, [modalOpen, selectedCount, printModalOpen]);
 
-  // Distinct Categories
+  // Ingredients belonging strictly to currently selected store (matching admin/ingredients 1:1)
+  const storeScopedIngredients = useMemo(() => {
+    const storeIdNum = Number(targetStoreId || staffStores[0]?.id || 0);
+    return ingredients.filter((ing) => ing.storeId === storeIdNum);
+  }, [ingredients, targetStoreId, staffStores]);
+
+  // Distinct Categories for current store
   const categories = useMemo(() => {
     const set = new Set<string>();
-    ingredients.forEach((i) => {
+    storeScopedIngredients.forEach((i) => {
       if (i.category) set.add(i.category);
     });
     return Array.from(set);
-  }, [ingredients]);
+  }, [storeScopedIngredients]);
 
   // Current Store Balance Map for currently selected store
   const currentStoreBalances = useMemo(() => {
-    if (targetLocation !== 'STORE' || !targetStoreId) return null;
+    if (!targetStoreId) return null;
     const list = storeBalances[Number(targetStoreId)] || [];
     const map = new Map<number, any>();
     list.forEach((item) => map.set(item.ingredientId, item));
     return map;
-  }, [targetLocation, targetStoreId, storeBalances]);
+  }, [targetStoreId, storeBalances]);
 
   // Open New Stock Count Modal
   const openNewStockCount = () => {
@@ -190,10 +197,14 @@ export default function AdminStockCountPage() {
     const map = new Map<number, any>();
     list.forEach((item) => map.set(item.ingredientId, item));
 
+    const storeIngs = ingredients.filter(
+      (ing) => ing.storeId === Number(firstStoreId)
+    );
+
     const initialInputs: Record<number, string> = {};
-    ingredients.forEach((ing) => {
+    storeIngs.forEach((ing) => {
       const b = map.get(ing.id);
-      initialInputs[ing.id] = String(b ? b.expectedStock : 0);
+      initialInputs[ing.id] = String(b ? b.expectedStock : Number(ing.currentStock || 0));
     });
     setCountInputs(initialInputs);
 
@@ -207,22 +218,19 @@ export default function AdminStockCountPage() {
 
   // Switch location in modal
   const handleLocationChange = (loc: 'WAREHOUSE' | 'STORE') => {
-    setTargetLocation(loc);
+    setTargetLocation('STORE');
+    const activeStoreId = targetStoreId || (staffStores[0]?.id ? String(staffStores[0].id) : '');
+    const list = storeBalances[Number(activeStoreId)] || [];
+    const map = new Map<number, any>();
+    list.forEach((item) => map.set(item.ingredientId, item));
+    const storeIngs = ingredients.filter(
+      (ing) => ing.storeId === Number(activeStoreId)
+    );
     const updated: Record<number, string> = {};
-    if (loc === 'WAREHOUSE') {
-      ingredients.forEach((ing) => {
-        updated[ing.id] = String(Number(ing.currentStock));
-      });
-    } else {
-      const activeStoreId = targetStoreId || (staffStores[0]?.id ? String(staffStores[0].id) : '');
-      const list = storeBalances[Number(activeStoreId)] || [];
-      const map = new Map<number, any>();
-      list.forEach((item) => map.set(item.ingredientId, item));
-      ingredients.forEach((ing) => {
-        const b = map.get(ing.id);
-        updated[ing.id] = String(b ? b.expectedStock : 0);
-      });
-    }
+    storeIngs.forEach((ing) => {
+      const b = map.get(ing.id);
+      updated[ing.id] = String(b ? b.expectedStock : Number(ing.currentStock || 0));
+    });
     setCountInputs(updated);
   };
 
@@ -232,10 +240,13 @@ export default function AdminStockCountPage() {
     const list = storeBalances[Number(newStoreId)] || [];
     const map = new Map<number, any>();
     list.forEach((item) => map.set(item.ingredientId, item));
+    const storeIngs = ingredients.filter(
+      (ing) => ing.storeId === Number(newStoreId)
+    );
     const updated: Record<number, string> = {};
-    ingredients.forEach((ing) => {
+    storeIngs.forEach((ing) => {
       const b = map.get(ing.id);
-      updated[ing.id] = String(b ? b.expectedStock : 0);
+      updated[ing.id] = String(b ? b.expectedStock : Number(ing.currentStock || 0));
     });
     setCountInputs(updated);
   };
@@ -246,9 +257,9 @@ export default function AdminStockCountPage() {
     const map = new Map<number, any>();
     list.forEach((item) => map.set(item.ingredientId, item));
     const updated: Record<number, string> = {};
-    ingredients.forEach((ing) => {
+    storeScopedIngredients.forEach((ing) => {
       const b = map.get(ing.id);
-      updated[ing.id] = String(b ? b.expectedStock : 0);
+      updated[ing.id] = String(b ? b.expectedStock : Number(ing.currentStock || 0));
     });
     setCountInputs(updated);
   };
@@ -256,7 +267,7 @@ export default function AdminStockCountPage() {
   // Quick clear all inputs
   const handleClearAll = () => {
     const updated: Record<number, string> = {};
-    ingredients.forEach((ing) => {
+    storeScopedIngredients.forEach((ing) => {
       updated[ing.id] = '';
     });
     setCountInputs(updated);
@@ -264,7 +275,7 @@ export default function AdminStockCountPage() {
 
   // Filtered Ingredients in Modal
   const filteredModalIngredients = useMemo(() => {
-    return ingredients.filter((ing) => {
+    return storeScopedIngredients.filter((ing) => {
       if (selectedCategory !== 'ALL' && ing.category !== selectedCategory) return false;
       if (modalSearch.trim()) {
         const query = modalSearch.toLowerCase().trim();
@@ -275,7 +286,7 @@ export default function AdminStockCountPage() {
       }
       return true;
     });
-  }, [ingredients, selectedCategory, modalSearch]);
+  }, [storeScopedIngredients, selectedCategory, modalSearch]);
 
   // Modal Live Summary
   const modalSummary = useMemo(() => {
@@ -285,16 +296,16 @@ export default function AdminStockCountPage() {
     let totalItemsCounted = 0;
     let netVarianceValue = 0;
 
-    ingredients.forEach((ing) => {
+    storeScopedIngredients.forEach((ing) => {
       const val = countInputs[ing.id];
       if (val !== undefined && val.trim() !== '') {
         const actual = parseFloat(val);
         if (!isNaN(actual)) {
           totalItemsCounted++;
           let system = Number(ing.currentStock);
-          if (targetLocation === 'STORE' && currentStoreBalances) {
+          if (currentStoreBalances) {
             const b = currentStoreBalances.get(ing.id);
-            system = b ? b.expectedStock : 0;
+            system = b ? b.expectedStock : Number(ing.currentStock || 0);
           }
           const diff = actual - system;
           const cost = Number(ing.costPerUnit || 0);
@@ -319,7 +330,7 @@ export default function AdminStockCountPage() {
       surplusCount,
       netVarianceValue,
     };
-  }, [ingredients, countInputs, targetLocation, currentStoreBalances]);
+  }, [storeScopedIngredients, countInputs, currentStoreBalances]);
 
   // Filtered Items in Detail Modal
   const filteredDetailItems = useMemo(() => {
@@ -337,7 +348,7 @@ export default function AdminStockCountPage() {
     e.preventDefault();
     setFormError(null);
 
-    if (targetLocation === 'STORE' && !targetStoreId) {
+    if (!targetStoreId) {
       setFormError('กรุณาเลือกร้านค้า / จุดขายที่ทำการตรวจนับ');
       return;
     }
@@ -346,7 +357,7 @@ export default function AdminStockCountPage() {
     const map = new Map<number, any>();
     list.forEach((item) => map.set(item.ingredientId, item));
 
-    const itemsToSubmit = ingredients.map((ing) => {
+    const itemsToSubmit = storeScopedIngredients.map((ing) => {
       const b = map.get(ing.id);
       const val = countInputs[ing.id];
       const actualQuantity = val !== undefined && val !== '' && !isNaN(parseFloat(val))
@@ -373,8 +384,8 @@ export default function AdminStockCountPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          location: targetLocation,
-          storeId: targetLocation === 'STORE' ? Number(targetStoreId) : null,
+          location: 'STORE',
+          storeId: Number(targetStoreId),
           note: countNote.trim(),
           syncStock,
           items: itemsToSubmit,
@@ -388,6 +399,9 @@ export default function AdminStockCountPage() {
 
       showToast(data.message || 'บันทึกตรวจนับสต็อกจริงเรียบร้อยแล้ว');
       await mutate();
+      globalMutate('/api/ingredients');
+      globalMutate((key) => typeof key === 'string' && (key.startsWith('/api/stock-transactions') || key.startsWith('/api/products') || key.startsWith('/api/admin/reports')));
+      globalMutate('/api/dashboard');
       setModalOpen(false);
     } catch (err: any) {
       setFormError(err.message || 'เกิดข้อผิดพลาดในการบันทึกข้อมูล');
@@ -833,7 +847,7 @@ export default function AdminStockCountPage() {
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                   }`}
                 >
-                  ทั้งหมด ({ingredients.length})
+                  ทั้งหมด ({storeScopedIngredients.length})
                 </button>
                 {categories.map((cat) => (
                   <button
@@ -1048,7 +1062,7 @@ export default function AdminStockCountPage() {
                 <div>
                   <span className="text-slate-400">ระบุแล้ว:</span>
                   <div className="font-mono font-bold text-slate-800">
-                    {modalSummary.totalItemsCounted} / {ingredients.length} ชนิด
+                    {modalSummary.totalItemsCounted} / {storeScopedIngredients.length} ชนิด
                   </div>
                 </div>
                 <div>
@@ -1385,6 +1399,7 @@ export default function AdminStockCountPage() {
           </div>
 
           {/* Printable Document Sheet (A4 Landscape Style) */}
+          <style dangerouslySetInnerHTML={{ __html: '@media print { @page { size: A4 landscape; margin: 6mm 8mm; } }' }} />
           <div
             id="official-stock-print-report"
             className="w-full max-w-5xl bg-white text-black p-4 sm:p-6 print:p-0 shadow-2xl rounded-xl border border-black font-sans text-[10.5px] leading-tight relative my-2 print:my-0 print:border-none print:shadow-none"

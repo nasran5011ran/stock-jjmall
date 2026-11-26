@@ -38,14 +38,11 @@ export async function calculateStoreReconciliation(storeId: number): Promise<Sto
 
   const sinceDate = lastCount ? lastCount.createdAt : new Date(0);
 
-  // Active ingredients for this store or central (ส่วนกลาง)
+  // Active ingredients belonging strictly to this store (matching admin/ingredients 1:1)
   const ingredients = await prisma.ingredient.findMany({
     where: {
       status: 'ACTIVE',
-      OR: [
-        { storeId: targetStore.id },
-        { storeId: null },
-      ],
+      storeId: targetStore.id,
     },
     select: {
       id: true,
@@ -56,6 +53,7 @@ export async function calculateStoreReconciliation(storeId: number): Promise<Sto
       costPerUnit: true,
       currentStock: true,
       storeId: true,
+      createdAt: true,
     },
     orderBy: [{ category: 'asc' }, { name: 'asc' }],
   });
@@ -148,12 +146,18 @@ export async function calculateStoreReconciliation(storeId: number): Promise<Sto
   }
 
   return ingredients.map((ing) => {
-    const opening = lastCountItemsMap.get(ing.id) ?? 0;
-    const inbound = inboundMap.get(ing.id) ?? 0;
-    const sales = salesMap.get(ing.id) ?? 0;
-    const waste = wasteMap.get(ing.id) ?? 0;
-    const adj = adjustmentDiffMap.get(ing.id) ?? 0;
-    const expected = Math.max(0, opening + inbound - sales + adj);
+    // If the ingredient was counted, its opening stock is the actual counted quantity
+    // If it's a new ingredient added after the last count, its opening stock is its initial currentStock
+    const isNewAfterLastCount = lastCount ? new Date(ing.createdAt).getTime() > new Date(lastCount.createdAt).getTime() : true;
+    const opening = lastCountItemsMap.has(ing.id)
+      ? (lastCountItemsMap.get(ing.id) ?? 0)
+      : (isNewAfterLastCount ? Number(ing.currentStock) : 0);
+
+    const inbound = Number((inboundMap.get(ing.id) ?? 0).toFixed(4));
+    const sales = Number((salesMap.get(ing.id) ?? 0).toFixed(4));
+    const waste = Number((wasteMap.get(ing.id) ?? 0).toFixed(4));
+    const adj = Number((adjustmentDiffMap.get(ing.id) ?? 0).toFixed(4));
+    const expected = Math.max(0, Math.round((opening + inbound - sales + adj) * 10000) / 10000);
     const hasStockHistory = opening > 0 || inbound > 0 || lastCountItemsMap.has(ing.id);
 
     return {

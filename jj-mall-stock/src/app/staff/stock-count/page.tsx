@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
-import useSWR from 'swr';
+import useSWR, { mutate as globalMutate } from 'swr';
 import Pagination from '@/components/Pagination';
 import {
   ClipboardCheck,
@@ -32,6 +32,7 @@ interface Ingredient {
   unit: string;
   currentStock: number;
   costPerUnit: number;
+  storeId?: number | null;
 }
 
 interface StockCountItem {
@@ -146,12 +147,20 @@ export default function StaffStockCountPage() {
     return map;
   }, [user, storeBalances]);
 
+  // Ingredients belonging strictly to this staff store (matching admin/ingredients 1:1)
+  const myStoreIngredients = useMemo(() => {
+    if (!user?.id) return [];
+    return ingredients.filter(
+      (ing) => ing.storeId === user.id
+    );
+  }, [ingredients, user]);
+
   // Open New Stock Count Modal
   const openNewStockCount = () => {
     const initialInputs: Record<number, string> = {};
-    ingredients.forEach((ing) => {
+    myStoreIngredients.forEach((ing) => {
       const b = myStoreBalancesMap.get(ing.id);
-      initialInputs[ing.id] = String(b ? b.expectedStock : 0);
+      initialInputs[ing.id] = String(b ? b.expectedStock : Number(ing.currentStock || 0));
     });
     setCountInputs(initialInputs);
     setCountNote('ตรวจนับปิดร้านประจำวัน');
@@ -164,9 +173,9 @@ export default function StaffStockCountPage() {
   // Quick fill all inputs with expected in-store stock
   const handleFillAll = () => {
     const updated: Record<number, string> = {};
-    ingredients.forEach((ing) => {
+    myStoreIngredients.forEach((ing) => {
       const b = myStoreBalancesMap.get(ing.id);
-      updated[ing.id] = String(b ? b.expectedStock : 0);
+      updated[ing.id] = String(b ? b.expectedStock : Number(ing.currentStock || 0));
     });
     setCountInputs(updated);
   };
@@ -174,7 +183,7 @@ export default function StaffStockCountPage() {
   // Quick clear all inputs
   const handleClearAll = () => {
     const updated: Record<number, string> = {};
-    ingredients.forEach((ing) => {
+    myStoreIngredients.forEach((ing) => {
       updated[ing.id] = '';
     });
     setCountInputs(updated);
@@ -182,7 +191,7 @@ export default function StaffStockCountPage() {
 
   // Filtered Ingredients in Modal
   const filteredModalIngredients = useMemo(() => {
-    return ingredients.filter((ing) => {
+    return myStoreIngredients.filter((ing) => {
       if (selectedCategory !== 'ALL' && ing.category !== selectedCategory) return false;
       if (modalSearch.trim()) {
         const query = modalSearch.toLowerCase().trim();
@@ -193,7 +202,7 @@ export default function StaffStockCountPage() {
       }
       return true;
     });
-  }, [ingredients, selectedCategory, modalSearch]);
+  }, [myStoreIngredients, selectedCategory, modalSearch]);
 
   // Modal Live Summary
   const modalSummary = useMemo(() => {
@@ -202,7 +211,7 @@ export default function StaffStockCountPage() {
     let surplusCount = 0;
     let totalItemsCounted = 0;
 
-    ingredients.forEach((ing) => {
+    myStoreIngredients.forEach((ing) => {
       const val = countInputs[ing.id];
       if (val !== undefined && val.trim() !== '') {
         const actual = parseFloat(val);
@@ -282,6 +291,9 @@ export default function StaffStockCountPage() {
 
       showToast(data.message || 'บันทึกตรวจนับสต็อกปิดร้านเรียบร้อยแล้ว');
       await mutate();
+      globalMutate('/api/ingredients');
+      globalMutate((key) => typeof key === 'string' && (key.startsWith('/api/products') || key.startsWith('/api/stock-transactions')));
+      globalMutate('/api/dashboard');
       setModalOpen(false);
     } catch (err: any) {
       setFormError(err.message || 'เกิดข้อผิดพลาดในการบันทึกข้อมูล');
@@ -581,7 +593,7 @@ export default function StaffStockCountPage() {
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                   }`}
                 >
-                  ทั้งหมด ({ingredients.length})
+                  ทั้งหมด ({myStoreIngredients.length})
                 </button>
                 {categories.map((cat) => (
                   <button
@@ -785,7 +797,7 @@ export default function StaffStockCountPage() {
                 <div>
                   <span className="text-slate-400">ระบุแล้ว:</span>
                   <div className="font-mono font-bold text-slate-800">
-                    {modalSummary.totalItemsCounted} / {ingredients.length} ชนิด
+                    {modalSummary.totalItemsCounted} / {myStoreIngredients.length} ชนิด
                   </div>
                 </div>
                 <div>
@@ -1062,6 +1074,7 @@ export default function StaffStockCountPage() {
           </div>
 
           {/* Printable Document Sheet (A4 Landscape) */}
+          <style dangerouslySetInnerHTML={{ __html: '@media print { @page { size: A4 landscape; margin: 6mm 8mm; } }' }} />
           <div
             id="official-stock-print-report"
             className="w-full max-w-5xl bg-white text-black p-4 sm:p-6 print:p-0 shadow-2xl rounded-xl border border-black font-sans text-[10.5px] leading-tight relative my-2 print:my-0 print:border-none print:shadow-none"

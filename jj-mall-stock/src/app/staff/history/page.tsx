@@ -106,6 +106,46 @@ export default function StaffSalesHistoryPage() {
   const totalBills = filteredSales.length;
   const totalCups = filteredSales.reduce((sum, s) => sum + (s.totalItems || 0), 0);
   const totalMoney = filteredSales.reduce((sum, s) => sum + Number(s.totalAmount || 0), 0);
+  const totalCashMoney = useMemo(
+    () =>
+      filteredSales
+        .filter((s) => s.paymentMethod === 'CASH')
+        .reduce((sum, s) => sum + Number(s.totalAmount || 0), 0),
+    [filteredSales]
+  );
+  const totalQrMoney = useMemo(
+    () =>
+      filteredSales
+        .filter((s) => s.paymentMethod !== 'CASH')
+        .reduce((sum, s) => sum + Number(s.totalAmount || 0), 0),
+    [filteredSales]
+  );
+  const aggregatedItems = useMemo(() => {
+    const map = new Map<string, { name: string; quantity: number; subtotal: number }>();
+    filteredSales.forEach((sale) => {
+      sale.items?.forEach((it: any) => {
+        const name = it.product?.name || 'สินค้า';
+        const key = String(it.productId || name);
+        const qty = Number(it.quantity || 0);
+        const sub = Number(it.subtotal || Number(it.unitPrice || 0) * qty);
+        const existing = map.get(key);
+        if (existing) {
+          existing.quantity += qty;
+          existing.subtotal += sub;
+        } else {
+          map.set(key, { name, quantity: qty, subtotal: sub });
+        }
+      });
+    });
+    return Array.from(map.values()).sort((a, b) => b.quantity - a.quantity);
+  }, [filteredSales]);
+
+  const handlePrintAllBills = () => {
+    setSelectedSale(null);
+    setTimeout(() => {
+      window.print();
+    }, 120);
+  };
 
   // Available Years list (5 years back to current)
   const availableYears = useMemo(() => {
@@ -145,7 +185,8 @@ export default function StaffSalesHistoryPage() {
   }, [filterMode, selectedDate, selectedMonth, selectedYear]);
 
   return (
-    <div className="space-y-5">
+    <>
+      <div className="space-y-5 print:hidden">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
@@ -155,15 +196,28 @@ export default function StaffSalesHistoryPage() {
           </div>
         </div>
 
-        <button
-          onClick={() => mutate()}
-          disabled={isValidating}
-          className="p-2 sm:px-3 sm:py-2 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 font-semibold text-xs flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer self-start sm:self-auto"
-          title="รีเฟรชข้อมูล"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${isValidating ? 'animate-spin text-sky-600' : ''}`} />
-          <span>รีเฟรช</span>
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={handlePrintAllBills}
+            disabled={filteredSales.length === 0}
+            className="px-3.5 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+            title="พิมพ์ใบเสร็จรวมทุกบิลในสลิปใบเดียว"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>พิมพ์ใบเสร็จรวมทั้งหมด ({filteredSales.length} บิล)</span>
+          </button>
+
+          <button
+            onClick={() => mutate()}
+            disabled={isValidating}
+            className="p-2 sm:px-3 sm:py-2 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 font-semibold text-xs flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+            title="รีเฟรชข้อมูล"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isValidating ? 'animate-spin text-sky-600' : ''}`} />
+            <span>รีเฟรช</span>
+          </button>
+        </div>
       </div>
 
       {/* Filter Panel: เลือก วัน / เดือน / ปี / ทั้งหมด */}
@@ -447,7 +501,7 @@ export default function StaffSalesHistoryPage() {
 
       {/* Modal: รายละเอียดใบเสร็จรับเงิน (Receipt Detail Modal) */}
       {selectedSale && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+        <div className="print:hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
           <div className="bg-white w-full max-w-md rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
             {/* Modal Header */}
             <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/60">
@@ -524,7 +578,16 @@ export default function StaffSalesHistoryPage() {
             </div>
 
             {/* Modal Footer */}
-            <div className="p-3.5 border-t border-slate-100 bg-slate-50/50 flex items-center justify-end">
+            <div className="p-3.5 border-t border-slate-100 bg-slate-50/50 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="py-2 px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+              >
+                <Printer className="w-4 h-4 text-slate-600" />
+                <span>พิมพ์ใบเสร็จย้อนหลัง</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setSelectedSale(null)}
@@ -536,6 +599,251 @@ export default function StaffSalesHistoryPage() {
           </div>
         </div>
       )}
-    </div>
+      </div>
+
+      {/* Official POS Thermal Receipt (สำหรับพิมพ์สลิปย้อนหลัง 80mm / 58mm ออกเครื่องพิมพ์ความร้อน) */}
+      <style dangerouslySetInnerHTML={{ __html: `
+        @media print {
+          @page {
+            size: portrait;
+            margin: 0;
+          }
+          html, body {
+            width: 80mm !important;
+            min-width: 80mm !important;
+            max-width: 80mm !important;
+            height: auto !important;
+            min-height: 0 !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            background: #ffffff !important;
+            color: #000000 !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          #official-pos-receipt {
+            display: block !important;
+            position: absolute !important;
+            top: 0 !important;
+            left: 0 !important;
+            right: 0 !important;
+            width: 72mm !important;
+            max-width: 72mm !important;
+            margin: 0 auto !important;
+            padding: 2mm 0mm 5mm 0mm !important;
+            font-family: 'Tahoma', 'Segoe UI', 'Sarabun', sans-serif !important;
+            color: #000000 !important;
+            line-height: 1.35 !important;
+            -webkit-font-smoothing: antialiased !important;
+            text-rendering: optimizeLegibility !important;
+          }
+          #official-pos-receipt * {
+            color: #000000 !important;
+            border-color: #000000 !important;
+          }
+          .print\\:hidden, header, aside, nav, footer, .no-print {
+            display: none !important;
+          }
+        }
+      `}} />
+      {selectedSale && (
+        <div id="official-pos-receipt" className="hidden print:block text-black bg-white">
+          {/* Header */}
+          <div className="text-center pb-2 border-b border-dashed border-black">
+            <h1 className="text-sm font-bold tracking-wider text-black">ใบเสร็จรับเงิน (สำเนาย้อนหลัง)</h1>
+            <p className="text-xs font-semibold text-black mt-0.5">{selectedSale.createdBy?.name || user?.name || 'ร้านค้าหน้าร้าน'}</p>
+            <p className="text-[11px] font-normal text-black mt-0.5">ศูนย์การค้าเจเจมอลล์ จตุจักร</p>
+          </div>
+
+          {/* Receipt Meta */}
+          <div className="py-2 border-b border-dashed border-black text-[11px] font-normal text-black space-y-1">
+            <div className="flex justify-between items-center">
+              <span>เลขที่บิล:</span>
+              <span className="font-mono text-black">{selectedSale.saleNumber}</span>
+            </div>
+            <div className="flex justify-between items-center">
+              <span>วันที่:</span>
+              <span className="text-black">
+                {new Date(selectedSale.createdAt).toLocaleDateString('th-TH')}{' '}
+                {new Date(selectedSale.createdAt).toLocaleTimeString('th-TH', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}{' '}
+                น.
+              </span>
+            </div>
+            <div className="flex justify-between items-center">
+              <span>ร้านค้า:</span>
+              <span className="text-black">{selectedSale.createdBy?.name || user?.name || 'ร้านค้าหน้าร้าน'}</span>
+            </div>
+            <div className="flex justify-between items-center">
+              <span>วิธีชำระ:</span>
+              <span className="text-black">
+                {selectedSale.paymentMethod === 'CASH'
+                  ? 'เงินสด (CASH)'
+                  : selectedSale.paymentMethod === 'QR' || selectedSale.paymentMethod === 'PROMPTPAY'
+                  ? 'สแกน QR พร้อมเพย์'
+                  : 'บัตรเครดิต'}
+              </span>
+            </div>
+          </div>
+
+          {/* Items Table */}
+          <div className="py-1.5 border-b border-dashed border-black">
+            <table className="w-full text-[10.5px] text-black">
+              <thead>
+                <tr className="border-b border-black text-left font-bold">
+                  <th className="py-1">รายการ</th>
+                  <th className="py-1 text-center w-9 shrink-0 whitespace-nowrap">จำนวน</th>
+                  <th className="py-1 text-right w-14 shrink-0 whitespace-nowrap">รวม</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-dashed divide-neutral-300">
+                {selectedSale.items?.map((it: any) => (
+                  <tr key={it.id}>
+                    <td className="py-1 pr-1 leading-tight font-normal text-black">{it.product?.name}</td>
+                    <td className="py-1 text-center font-mono font-normal text-black whitespace-nowrap">{it.quantity}</td>
+                    <td className="py-1 text-right font-mono font-normal text-black whitespace-nowrap">
+                      {Number(it.subtotal || it.unitPrice * it.quantity).toFixed(2)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Totals Summary */}
+          <div className="py-2 border-b border-dashed border-black text-[11px] font-normal text-black space-y-1">
+            <div className="flex justify-between">
+              <span>รวมสินค้าทั้งหมด:</span>
+              <span className="font-mono">{selectedSale.totalItems} แก้ว</span>
+            </div>
+            <div className="flex justify-between items-center text-[13px] font-bold pt-1.5 border-t border-black">
+              <span>ยอดรวมสุทธิ:</span>
+              <span className="font-mono text-sm font-bold">฿{Number(selectedSale.totalAmount).toFixed(2)}</span>
+            </div>
+            {selectedSale.receivedAmount != null && (
+              <>
+                <div className="flex justify-between pt-1">
+                  <span>รับเงินสด:</span>
+                  <span className="font-mono">฿{Number(selectedSale.receivedAmount).toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between font-bold text-black">
+                  <span>เงินทอน:</span>
+                  <span className="font-mono font-bold">฿{Number(selectedSale.changeAmount || 0).toFixed(2)}</span>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Footer Note */}
+          <div className="pt-2 text-center space-y-0.5">
+            <p className="font-bold text-[11px] text-black">** ขอบคุณที่ใช้บริการ **</p>
+            <p className="text-[10px] font-normal text-black leading-snug">
+              (สำเนาใบเสร็จรับเงิน ออกโดยระบบ JJ Mall POS)
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Official Combined Daily All-Bills POS Thermal Receipt (หัวบิลเดียว + เรียงทุกบิลต่อกัน + สรุปยอดรวมท้ายบิลเดียว) */}
+      {!selectedSale && filteredSales.length > 0 && (
+        <div id="official-pos-receipt" className="hidden print:block text-black bg-white">
+          {/* Header */}
+          <div className="text-center pb-2 border-b border-dashed border-black">
+            <h1 className="text-sm font-bold tracking-wider text-black">ใบสรุปยอดขายประจำวัน</h1>
+            <p className="text-xs font-semibold text-black mt-0.5">
+              {user?.name || filteredSales[0]?.createdBy?.name || 'ร้านค้าหน้าร้าน'}
+            </p>
+            <p className="text-[11px] font-normal text-black mt-0.5">ศูนย์การค้าเจเจมอลล์ จตุจักร</p>
+          </div>
+
+          {/* Summary Meta */}
+          <div className="py-2 border-b border-dashed border-black text-[11px] font-normal text-black space-y-1">
+            <div className="flex justify-between items-center">
+              <span>วันที่พิมพ์:</span>
+              <span className="text-black">
+                {new Date().toLocaleDateString('th-TH')}{' '}
+                {new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.
+              </span>
+            </div>
+            <div className="flex justify-between items-center">
+              <span>ช่วงข้อมูล:</span>
+              <span className="text-black">{currentFilterLabel}</span>
+            </div>
+            <div className="flex justify-between items-center">
+              <span>จำนวนบิลทั้งหมด:</span>
+              <span className="font-mono font-bold text-black">{totalBills} บิล</span>
+            </div>
+          </div>
+
+          {/* Aggregated Menu Items Table (1, 2, 3, 4, 5...) */}
+          <div className="py-1.5 border-b border-dashed border-black">
+            <table className="w-full text-[10.5px] text-black">
+              <thead>
+                <tr className="border-b border-black text-left font-bold">
+                  <th className="py-1">รายการ</th>
+                  <th className="py-1 text-center w-9 shrink-0 whitespace-nowrap">จำนวน</th>
+                  <th className="py-1 text-right w-14 shrink-0 whitespace-nowrap">รวม</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-dashed divide-neutral-300">
+                {aggregatedItems.map((item, idx) => (
+                  <tr key={idx}>
+                    <td className="py-1 pr-1 leading-tight font-normal text-black">
+                      {idx + 1}. {item.name}
+                    </td>
+                    <td className="py-1 text-center font-mono font-normal text-black whitespace-nowrap">
+                      {item.quantity}
+                    </td>
+                    <td className="py-1 text-right font-mono font-normal text-black whitespace-nowrap">
+                      {item.subtotal.toFixed(2)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Grand Totals Summary */}
+          <div className="py-2 border-b border-dashed border-black text-[11px] font-normal text-black space-y-1">
+            <div className="flex justify-between">
+              <span>รวมจำนวนบิลทั้งหมด:</span>
+              <span className="font-mono">{totalBills} บิล</span>
+            </div>
+            <div className="flex justify-between">
+              <span>รวมสินค้าที่ขายทั้งหมด:</span>
+              <span className="font-mono">{totalCups} แก้ว</span>
+            </div>
+            <div className="flex justify-between">
+              <span>รับชำระ เงินสด (CASH):</span>
+              <span className="font-mono">
+                ฿{totalCashMoney.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span>รับชำระ สแกน QR พร้อมเพย์:</span>
+              <span className="font-mono">
+                ฿{totalQrMoney.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+            </div>
+            <div className="flex justify-between items-center text-[13px] font-bold pt-1.5 border-t border-black">
+              <span>ยอดขายรวมสุทธิ:</span>
+              <span className="font-mono text-sm font-bold">
+                ฿{totalMoney.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+            </div>
+          </div>
+
+          {/* Footer Note */}
+          <div className="pt-2 text-center space-y-0.5">
+            <p className="font-bold text-[11px] text-black">** สรุปยอดขายประจำวัน **</p>
+            <p className="text-[10px] font-normal text-black leading-snug">
+              (เอกสารสรุปบิลขายรวม ออกโดยระบบ JJ Mall POS)
+            </p>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

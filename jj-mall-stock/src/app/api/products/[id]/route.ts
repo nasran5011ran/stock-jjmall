@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/auth';
+import { deleteProductImageSafely } from '@/lib/file-storage';
 
 // GET /api/products/[id]
 export async function GET(
@@ -124,6 +125,7 @@ export async function PUT(
         where: {
           name: trimmedName,
           id: { not: productId },
+          status: { not: 'DELETED' },
           ...(currentProduct.storeId ? { storeId: currentProduct.storeId } : {}),
         },
       });
@@ -136,6 +138,13 @@ export async function PUT(
       }
     }
 
+    // Check if image is being updated or removed
+    const newImage = image !== undefined ? (image && image.trim() !== '' ? image.trim() : null) : undefined;
+    const oldImage = currentProduct.image;
+    if (newImage !== undefined && newImage !== oldImage && oldImage) {
+      await deleteProductImageSafely(oldImage, productId);
+    }
+
     const updateData: any = {
       ...(code && { code: code.trim().toUpperCase() }),
       ...(name && { name: name.trim() }),
@@ -144,7 +153,7 @@ export async function PUT(
       ...(price !== undefined && { price: Number(price) }),
       ...(cost !== undefined && { cost: cost !== '' ? Number(cost) : null }),
       ...(minStock !== undefined && { minStock: Number(minStock) }),
-      ...(image !== undefined && { image: image || null }),
+      ...(image !== undefined && { image: newImage }),
       ...(status && { status }),
     };
 
@@ -295,45 +304,28 @@ export async function DELETE(
     });
 
     if (salesCount > 0) {
-      // If sold before, do soft-delete by setting status to INACTIVE
+      // If sold before, archive-delete so it disappears from product lists while keeping past sale records intact
+      await prisma.recipe.deleteMany({
+        where: { productId },
+      });
       await prisma.product.update({
         where: { id: productId },
-        data: { status: 'INACTIVE' },
+        data: {
+          status: 'DELETED',
+          code: `${currentProduct.code}-DEL-${Date.now().toString().slice(-5)}`,
+        },
       });
-
-      // แจ้งเตือนแอดมินเมื่อพนักงานประจำร้านระงับการขายเมนู
-      if (session.role === 'STAFF') {
-        try {
-          await prisma.systemNotification.create({
-            data: {
-              category: 'MENU',
-              type: 'MENU_DELETE',
-              severity: 'WARNING',
-              title: `ร้านค้า "${session.name}" ได้ระงับการขายเมนู: ${currentProduct.name}`,
-              description: `เมนูรหัส ${currentProduct.code} มีประวัติการขายในระบบ จึงถูกเปลี่ยนสถานะเป็นระงับการขาย`,
-              actionUrl: `/admin/products?search=${encodeURIComponent(currentProduct.code)}`,
-              actionLabel: 'ดูรายการสินค้า',
-              storeId: session.id,
-              storeName: session.name,
-              actorId: session.id,
-              actorName: session.name,
-            },
-          });
-        } catch (e) {
-          console.error('Failed to log system notification:', e);
-        }
-      }
-
-      return NextResponse.json({
-        success: true,
-        message: 'สินค้านี้มีประวัติการขายในระบบแล้ว จึงได้เปลี่ยนสถานะเป็น "ระงับการขาย" (Inactive) เพื่อรักษาประวัติการขาย',
+    } else {
+      // Otherwise, hard delete
+      await prisma.product.delete({
+        where: { id: productId },
       });
     }
 
-    // Otherwise, can hard delete
-    await prisma.product.delete({
-      where: { id: productId },
-    });
+    // Delete image file from storage if not used elsewhere
+    if (currentProduct.image) {
+      await deleteProductImageSafely(currentProduct.image, productId);
+    }
 
     // แจ้งเตือนแอดมินเมื่อพนักงานประจำร้านลบเมนู
     if (session.role === 'STAFF') {

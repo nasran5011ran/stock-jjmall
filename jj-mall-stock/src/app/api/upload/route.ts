@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth';
 import fs from 'fs';
 import path from 'path';
+import { deleteProductImageSafely, cleanupOrphanProductImages } from '@/lib/file-storage';
 
 export async function POST(req: NextRequest) {
   try {
@@ -61,6 +62,40 @@ export async function POST(req: NextRequest) {
     console.error('File upload error:', error);
     return NextResponse.json(
       { success: false, message: 'เกิดข้อผิดพลาดในการอัปโหลดรูปภาพ: ' + error.message },
+      { status: 500 }
+    );
+  }
+}
+
+// DELETE /api/upload - Delete an uploaded file by url
+export async function DELETE(req: NextRequest) {
+  try {
+    const session = await getSession();
+    if (!session) {
+      return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
+    }
+
+    const { searchParams } = new URL(req.url);
+    const url = searchParams.get('url');
+
+    if (!url) {
+      return NextResponse.json(
+        { success: false, message: 'ไม่พบ URL หรือพาธของรูปภาพที่ต้องการลบ' },
+        { status: 400 }
+      );
+    }
+
+    const deleted = await deleteProductImageSafely(url);
+
+    return NextResponse.json({
+      success: true,
+      message: deleted ? 'ลบไฟล์รูปภาพออกจากเครื่องเรียบร้อยแล้ว' : 'รูปภาพถูกลบแล้วหรือยังมีการใช้งานอยู่',
+      deleted,
+    });
+  } catch (error: any) {
+    console.error('File delete error:', error);
+    return NextResponse.json(
+      { success: false, message: 'เกิดข้อผิดพลาดในการลบรูปภาพ: ' + error.message },
       { status: 500 }
     );
   }

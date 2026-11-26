@@ -51,18 +51,31 @@ async function main() {
   const createdIngredients: Record<string, any> = {};
 
   for (const item of ingredientsData) {
-    const ing = await prisma.ingredient.upsert({
-      where: { code: item.code },
-      update: {
-        name: item.name,
-        category: item.category,
-        unit: item.unit,
-        currentStock: item.currentStock,
-        minStock: item.minStock,
-        costPerUnit: item.costPerUnit,
-      },
-      create: item,
+    const existing = await prisma.ingredient.findFirst({
+      where: { code: item.code, storeId: staff.id },
     });
+
+    let ing;
+    if (existing) {
+      ing = await prisma.ingredient.update({
+        where: { id: existing.id },
+        data: {
+          name: item.name,
+          category: item.category,
+          unit: item.unit,
+          currentStock: item.currentStock,
+          minStock: item.minStock,
+          costPerUnit: item.costPerUnit,
+        },
+      });
+    } else {
+      ing = await prisma.ingredient.create({
+        data: {
+          ...item,
+          storeId: staff.id,
+        },
+      });
+    }
     createdIngredients[item.code] = ing;
 
     // Record initial stock transaction

@@ -173,36 +173,81 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
       );
     }
 
-    // If user has related transactions or sales, soft-deactivate instead of breaking database constraints
-    const totalHistory =
-      user._count.sales +
-      user._count.stockTransactions +
-      user._count.stockCounts +
-      user._count.requestedAdjustments +
-      user._count.approvedAdjustments;
+    // Delete user and cascade delete related store records cleanly
+    await prisma.$transaction(async (tx) => {
+      // 1. Stock requisitions
+      await tx.stockRequisition.deleteMany({
+        where: {
+          OR: [{ storeId: userId }, { approvedById: userId }],
+        },
+      });
 
-    if (totalHistory > 0) {
-      // Soft deactivate
-      await prisma.user.update({
+      // 2. Stock adjustments
+      await tx.stockAdjustment.deleteMany({
+        where: {
+          OR: [{ requestedById: userId }, { approvedById: userId }],
+        },
+      });
+
+      // 3. Stock counts
+      await tx.stockCount.deleteMany({
+        where: {
+          OR: [{ storeId: userId }, { createdById: userId }],
+        },
+      });
+
+      // 4. Sales
+      await tx.sale.deleteMany({
+        where: { createdById: userId },
+      });
+
+      // 5. Stock transactions
+      await tx.stockTransaction.deleteMany({
+        where: {
+          OR: [
+            { createdById: userId },
+            { note: { contains: `[STORE_ID:${userId}]` } },
+            { refId: `STORE-${userId}` },
+          ],
+        },
+      });
+
+      // 6. Products exclusive to this store (and their recipes)
+      const storeProducts = await tx.product.findMany({
+        where: { storeId: userId },
+        select: { id: true },
+      });
+      const storeProductIds = storeProducts.map((p) => p.id);
+      if (storeProductIds.length > 0) {
+        await tx.recipe.deleteMany({
+          where: { productId: { in: storeProductIds } },
+        });
+        await tx.product.deleteMany({
+          where: { id: { in: storeProductIds } },
+        });
+      }
+
+      // 7. Ingredients exclusive to this store
+      await tx.ingredient.deleteMany({
+        where: { storeId: userId },
+      });
+
+      // 8. Notifications
+      await tx.systemNotification.deleteMany({
+        where: {
+          OR: [{ storeId: userId }, { actorId: userId }],
+        },
+      });
+
+      // 9. Hard delete user account
+      await tx.user.delete({
         where: { id: userId },
-        data: { status: 'INACTIVE' },
       });
-
-      return NextResponse.json({
-        success: true,
-        message: `ผู้ใช้ "${user.name}" มีประวัติการทำรายการในระบบ (${totalHistory} รายการ) จึงได้ทำการ "ระงับการใช้งาน (INACTIVE)" แทนการลบข้อมูลถาวร เพื่อรักษาความสมบูรณ์ของประวัติบัญชี`,
-        softDeleted: true,
-      });
-    }
-
-    // Hard delete if no transactions
-    await prisma.user.delete({
-      where: { id: userId },
     });
 
     return NextResponse.json({
       success: true,
-      message: `ลบผู้ใช้งาน "${user.name}" (${user.username}) เรียบร้อยแล้ว`,
+      message: `ลบร้านค้า/ผู้ใช้งาน "${user.name}" (@${user.username}) ออกจากระบบเรียบร้อยแล้ว`,
       softDeleted: false,
     });
   } catch (error: any) {

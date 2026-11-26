@@ -58,3 +58,8 @@ cd jj-mall-stock
 npm install
 npx prisma generate
 
+
+วิธีแก้เองง่ายๆ หากเจอ EADDRINUSE: 3000 ในอนาคต:
+
+หากเคยรันค้างไว้แล้วกดปิดไม่สนิท สามารถพิมพ์คำสั่งนี้ใน PowerShell เพื่อปิด Node.js ทั้งหมดที่ค้างอยู่ได้ทันทีครับ:
+Stop-Process -Name node -Force

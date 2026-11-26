@@ -238,12 +238,15 @@ export async function POST(req: NextRequest) {
     for (const [_, reqIng] of requiredIngredientsMap.entries()) {
       const inStore = storeStockMap.get(reqIng.ingredientId) ?? 0;
       if (inStore < reqIng.requiredQty) {
+        const inStoreClean = Number(inStore.toFixed(2));
+        const requiredClean = Number(reqIng.requiredQty.toFixed(2));
+        const missingClean = Number((reqIng.requiredQty - inStore).toFixed(2));
         missingIngredients.push({
           name: reqIng.name,
           unit: reqIng.unit,
-          inStore,
-          required: reqIng.requiredQty,
-          missing: Number((reqIng.requiredQty - inStore).toFixed(2)),
+          inStore: inStoreClean,
+          required: requiredClean,
+          missing: missingClean,
         });
       }
     }
@@ -252,7 +255,7 @@ export async function POST(req: NextRequest) {
       const details = missingIngredients
         .map(
           (m) =>
-            `• ${m.name}: คงเหลือในร้าน ${m.inStore} ${m.unit} (ขายจำนวนนี้ต้องใช้ ${m.required} ${m.unit}, ขาดอีก ${m.missing} ${m.unit})`
+            `• ${m.name}: คงเหลือในร้าน ${Number(m.inStore.toFixed(2))} ${m.unit} (ขายจำนวนนี้ต้องใช้ ${Number(m.required.toFixed(2))} ${m.unit}, ขาดอีก ${Number(m.missing.toFixed(2))} ${m.unit})`
         )
         .join('\n');
 
@@ -309,7 +312,14 @@ export async function POST(req: NextRequest) {
           where: { id: reqIng.ingredientId },
         });
 
-        const currWarehouseStock = dbIng ? Number(dbIng.currentStock) : 0;
+        const currStock = dbIng ? Number(dbIng.currentStock) : 0;
+        const newStock = Math.max(0, currStock - reqIng.requiredQty);
+
+        // Update the ingredient's actual store stock
+        await tx.ingredient.update({
+          where: { id: reqIng.ingredientId },
+          data: { currentStock: newStock },
+        });
 
         // Record stock transaction for store audit trail & store reconciliation
         await tx.stockTransaction.create({
@@ -319,7 +329,7 @@ export async function POST(req: NextRequest) {
             type: 'SALE_DEDUCT',
             quantityIn: 0,
             quantityOut: reqIng.requiredQty,
-            balanceAfter: currWarehouseStock,
+            balanceAfter: newStock,
             refType: 'SALE',
             refId: saleNumber,
             note: `ตัดวัตถุดิบจากการขายบิล ${saleNumber} (ร้าน: ${session.name}) [STORE_ID:${session.id}]`,
@@ -331,7 +341,7 @@ export async function POST(req: NextRequest) {
           name: reqIng.name,
           quantityOut: reqIng.requiredQty,
           unit: reqIng.unit,
-          remainingStock: currWarehouseStock,
+          remainingStock: newStock,
         });
       }
 

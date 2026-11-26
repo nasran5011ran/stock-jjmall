@@ -965,6 +965,70 @@ export default function AdminSalesReportPage() {
       )}
       </div>
 
+      {/* Official Single Sale Voucher for A4 printing when viewing a single sale detail */}
+      {selectedSale && !printDailyModalOpen && (
+        <>
+          <style dangerouslySetInnerHTML={{ __html: '@media print { @page { size: A4 landscape; margin: 6mm 8mm; } }' }} />
+          <div
+            id="official-sales-print-report"
+            className="hidden print:block w-full bg-white text-black font-sans text-[11px] leading-normal space-y-4"
+          >
+            <div className="text-center border-b border-black pb-2 space-y-1">
+              <h2 className="text-base font-bold text-black">
+                บริษัท เชสเตอร์ ฟู้ด จำกัด สาขา คอฟฟี่-เจเจ มอลล์(จตุจักร)
+              </h2>
+              <h3 className="text-sm font-bold text-black">
+                ใบสำคัญรับเงิน / รายละเอียดบิลขาย (Official Sale Receipt Voucher)
+              </h3>
+            </div>
+            <div className="flex items-center justify-between text-[11px] border-b border-black pb-2">
+              <div>
+                <span className="font-bold">เลขที่บิล: </span>
+                <span className="font-mono font-bold">{selectedSale.saleNumber}</span>
+                <span className="ml-4 font-bold">ร้านค้า / สาขา: </span>
+                <span>{selectedSale.createdBy?.name || '-'}</span>
+              </div>
+              <div>
+                <span className="font-bold">วันที่ & เวลา: </span>
+                <span className="font-mono">{new Date(selectedSale.createdAt).toLocaleString('th-TH')} น.</span>
+                <span className="ml-4 font-bold">วิธีชำระเงิน: </span>
+                <span>{selectedSale.paymentMethod === 'CASH' ? 'เงินสด (CASH)' : 'สแกน QR / พร้อมเพย์'}</span>
+              </div>
+            </div>
+            <table className="w-full border-collapse border border-black text-[10.5px] text-black">
+              <thead>
+                <tr className="border-b border-black font-bold text-center">
+                  <th className="py-1.5 px-2 border-r border-black w-12">ลำดับ</th>
+                  <th className="py-1.5 px-2 border-r border-black text-left">รายการสินค้า</th>
+                  <th className="py-1.5 px-2 border-r border-black w-24 text-center">จำนวน</th>
+                  <th className="py-1.5 px-2 border-r border-black w-28 text-right">ราคาต่อหน่วย</th>
+                  <th className="py-1.5 px-2 w-32 text-right">รวมเป็นเงิน</th>
+                </tr>
+              </thead>
+              <tbody>
+                {selectedSale.items.map((item, idx) => (
+                  <tr key={item.id} className="border-b border-black">
+                    <td className="py-1 px-2 border-r border-black text-center font-mono">{idx + 1}</td>
+                    <td className="py-1 px-2 border-r border-black font-semibold">{item.product?.name}</td>
+                    <td className="py-1 px-2 border-r border-black text-center font-mono">{item.quantity}</td>
+                    <td className="py-1 px-2 border-r border-black text-right font-mono">฿{Number(item.unitPrice).toFixed(2)}</td>
+                    <td className="py-1 px-2 text-right font-mono font-bold">฿{Number(item.subtotal).toFixed(2)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="border-t border-black font-bold">
+                  <td colSpan={4} className="py-1.5 px-2 border-r border-black text-right">ยอดชำระสุทธิทั้งสิ้น:</td>
+                  <td className="py-1.5 px-2 text-right font-mono text-sm">
+                    ฿{Number(selectedSale.totalAmount).toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </>
+      )}
+
       {/* Official Daily Sales Report Print Preview Modal */}
       {printDailyModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs overflow-y-auto flex flex-col items-center justify-start p-2 sm:p-6 print:static print:inset-auto print:overflow-visible print:p-0 print:m-0 print:bg-white print:block">
@@ -1006,6 +1070,7 @@ export default function AdminSalesReportPage() {
           </div>
 
           {/* Printable Document Sheet (Standard Official Monochrome Black & White) */}
+          <style dangerouslySetInnerHTML={{ __html: '@media print { @page { size: A4 landscape; margin: 6mm 8mm; } }' }} />
           <div
             id="official-sales-print-report"
             className="w-full max-w-4xl mx-auto bg-white text-black p-6 sm:p-8 shadow-2xl rounded-xl border border-black font-sans text-[11px] leading-normal relative my-2 print:my-0 print:border-none print:shadow-none print:p-0 space-y-4"

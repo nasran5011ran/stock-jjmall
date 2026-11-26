@@ -80,7 +80,7 @@ interface RequisitionRecord {
   requisitionNumber: string;
   reason: string | null;
   note: string | null;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  status: 'PENDING' | 'APPROVED' | 'COMPLETED' | 'REJECTED';
   rejectReason: string | null;
   createdAt: string;
   approvedAt: string | null;
@@ -998,9 +998,15 @@ export default function StaffStockRequestsPage() {
                             </span>
                           )}
                           {req.status === 'APPROVED' && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800 border border-sky-200">
+                              <Clock className="w-3 h-3 text-sky-600" />
+                              อนุมัติแล้ว (รอรับเข้า)
+                            </span>
+                          )}
+                          {req.status === 'COMPLETED' && (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
                               <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                              อนุมัติแล้ว
+                              รับเข้าสต็อกแล้ว
                             </span>
                           )}
                           {req.status === 'REJECTED' && (
@@ -1531,8 +1537,13 @@ export default function StaffStockRequestsPage() {
                     </span>
                   )}
                   {selectedRequisition.status === 'APPROVED' && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-800">
+                      อนุมัติแล้ว (รอรับเข้า)
+                    </span>
+                  )}
+                  {selectedRequisition.status === 'COMPLETED' && (
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                      อนุมัติและโอนของแล้ว
+                      รับเข้าสต็อกแล้ว
                     </span>
                   )}
                   {selectedRequisition.status === 'REJECTED' && (
@@ -1734,7 +1745,7 @@ export default function StaffStockRequestsPage() {
                     {new Date(printRecord.createdAt).toLocaleDateString('th-TH')} {new Date(printRecord.createdAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.
                   </span>
                   <span className="font-bold ml-4">
-                    สถานะ: {printRecord.status === 'PENDING' ? 'รอการอนุมัติ' : printRecord.status === 'APPROVED' ? 'อนุมัติแล้ว' : 'ไม่อนุมัติ'}
+                    สถานะ: {printRecord.status === 'PENDING' ? 'รอการอนุมัติ' : printRecord.status === 'APPROVED' ? 'อนุมัติแล้ว (รอรับเข้า)' : printRecord.status === 'COMPLETED' ? 'รับเข้าสต็อกแล้ว' : 'ไม่อนุมัติ'}
                   </span>
                 </div>
               </div>
@@ -2193,6 +2204,7 @@ export default function StaffStockRequestsPage() {
           </div>
         </div>
       )}
+      <style dangerouslySetInnerHTML={{ __html: '@media print { @page { size: A4 landscape; margin: 6mm 8mm; } }' }} />
     </div>
   );
 }

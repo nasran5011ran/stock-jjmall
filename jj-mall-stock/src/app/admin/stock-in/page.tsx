@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import useSWR from 'swr';
+import useSWR, { useSWRConfig } from 'swr';
 import Pagination from '@/components/Pagination';
+import SearchableSelect from '@/components/ui/searchable-select';
 import {
   ArrowDownToLine,
   Search,
@@ -37,6 +38,12 @@ interface Ingredient {
   unit: string;
   currentStock: number;
   costPerUnit: number;
+  storeId?: number | null;
+  store?: {
+    id: number;
+    name: string;
+    username: string;
+  } | null;
 }
 
 interface StaffStore {
@@ -74,6 +81,7 @@ interface InboundItemForm {
 
 export default function AdminStockInPage() {
   const { user } = useAuth();
+  const { mutate: globalMutate } = useSWRConfig();
 
   // Instant SWR Cache for Inbound Stock Data with Real-time Auto-refresh
   const { data: swrData, isLoading, isValidating, mutate } = useSWR('/api/stock-in', {
@@ -197,16 +205,21 @@ export default function AdminStockInPage() {
     return staffStores.find((s) => String(s.id) === String(targetStoreId));
   }, [staffStores, targetStoreId]);
 
-  // Helper to filter ingredients for each row independently
+  // Helper to filter ingredients for each row independently - STRICTLY ONLY for the selected store
   const getRowFilteredIngredients = (idx: number) => {
     const q = (rowSearchTexts[idx] || '').toLowerCase().trim();
-    if (!q) return ingredients;
-    return ingredients.filter(
-      (ing) =>
+    const storeIdNum = Number(targetStoreId);
+
+    const storeMatched = ingredients.filter((ing) => {
+      const matchQuery =
+        !q ||
         ing.name.toLowerCase().includes(q) ||
         ing.code.toLowerCase().includes(q) ||
-        (ing.category && ing.category.toLowerCase().includes(q))
-    );
+        (ing.category && ing.category.toLowerCase().includes(q));
+      return matchQuery && Boolean(storeIdNum) && ing.storeId === storeIdNum;
+    });
+
+    return { storeMatched };
   };
 
   const showToast = (msg: string) => {
@@ -265,12 +278,12 @@ export default function AdminStockInPage() {
     const todayStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     const randomSuffix = Math.floor(1000 + Math.random() * 9000);
     setInvoiceNumber(`PO-${todayStr}-${randomSuffix}`);
-    setTargetStoreId(staffStores[0]?.id ? String(staffStores[0].id) : '');
+    setTargetStoreId('');
     setSupplier('แม็คโคร (Makro)');
     setNote('');
     setActiveRowSearchIdx(null);
     setRowSearchTexts({});
-    setFormItems([{ ingredientId: ingredients[0]?.id ? String(ingredients[0].id) : '', quantity: '', costPerUnit: String(ingredients[0]?.costPerUnit || '0') }]);
+    setFormItems([{ ingredientId: '', quantity: '', costPerUnit: '' }]);
     setFormError(null);
     setModalOpen(true);
   };
@@ -382,6 +395,9 @@ export default function AdminStockInPage() {
       const totalQty = validItems.reduce((acc, it) => acc + (parseFloat(it.quantity) || 0), 0);
 
       await mutate();
+      globalMutate('/api/ingredients');
+      globalMutate('/api/products');
+      globalMutate('/api/dashboard');
       if (returnUrl) {
         router.push(returnUrl);
       } else {
@@ -549,73 +565,31 @@ export default function AdminStockInPage() {
         {/* Card 4: Total Raw Materials */}
         <div className="bg-white p-4 rounded-3xl border border-slate-200 shadow-2xs">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-purple-600 uppercase tracking-wider">
-              วัตถุดิบในระบบ
+            <span className="text-[11px] font-bold text-purple-600 uppercase tracking-wider truncate max-w-[170px]">
+              {destinationFilter !== 'ALL'
+                ? `วัตถุดิบ: ${staffStores.find((s) => String(s.id) === destinationFilter)?.name || 'ร้านที่เลือก'}`
+                : 'วัตถุดิบในระบบ'}
             </span>
             <div className="w-8 h-8 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
               <Layers className="w-4 h-4" />
             </div>
           </div>
           <div className="text-2xl font-black text-slate-800 mt-1 font-mono">
-            {ingredients.length} <span className="text-xs font-semibold text-slate-500">ชนิด</span>
+            {destinationFilter !== 'ALL'
+              ? ingredients.filter((i) => i.storeId === Number(destinationFilter)).length
+              : ingredients.length}{' '}
+            <span className="text-xs font-semibold text-slate-500">ชนิด</span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-0.5">พร้อมรับเข้าและตัดสต็อก</p>
+          <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+            {destinationFilter !== 'ALL'
+              ? `ในร้านนี้มี ${ingredients.filter((i) => i.storeId === Number(destinationFilter)).length} ชนิด`
+              : 'รวมทุกร้านค้า'}
+          </p>
         </div>
       </div>
 
       
-      {/* Store Selection Tabs */}
-      <div className="flex">
-        <div className="w-fit max-w-full inline-flex items-center gap-1.5 p-1.5 bg-slate-100/90 rounded-2xl overflow-x-auto border border-slate-200">
-          <div className="px-3 py-1.5 text-xs font-bold text-slate-500 flex items-center shrink-0">
-            <span>เลือกร้านค้า:</span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setDestinationFilter('ALL');
-              setCurrentPage(1);
-            }}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
-              destinationFilter === 'ALL'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-            }`}
-          >
-            <Warehouse className="w-3.5 h-3.5" />
-            <span>ทุกร้านค้า ({transactions.length})</span>
-          </button>
-
-          {staffStores.map((st) => {
-            const count = transactions.filter((tx) => {
-              const info = getStoreInfo(tx);
-              return info?.id === st.id;
-            }).length;
-            const isSelected = destinationFilter === String(st.id);
-            return (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => {
-                  setDestinationFilter(String(st.id));
-                  setCurrentPage(1);
-                }}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
-                  isSelected
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                }`}
-              >
-                <Store className="w-3.5 h-3.5" />
-                <span>{st.name} ({count})</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Filter & Search Bar */}
+      {/* Filter & Search Bar (with 1-Box Searchable Store Dropdown) */}
       <div className="bg-white p-3.5 sm:p-4 rounded-3xl border border-slate-200 shadow-2xs flex flex-col md:flex-row items-center justify-between gap-3">
         {/* Search */}
         <div className="relative w-full md:w-80">
@@ -630,20 +604,31 @@ export default function AdminStockInPage() {
         </div>
 
         {/* Filters */}
-        <div className="flex items-center gap-2 w-full md:w-auto">
-          {/* Destination Store Filter */}
-          <select
+        <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+          {/* Destination Store Searchable Dropdown Filter */}
+          <SearchableSelect
+            icon="store"
+            defaultValue="ALL"
+            prefixLabel="เลือกร้านค้า:"
+            searchPlaceholder="ค้นหาร้านค้า..."
             value={destinationFilter}
-            onChange={(e) => setDestinationFilter(e.target.value)}
-            className="px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/50 text-slate-700 font-bold focus:outline-none cursor-pointer flex-1 md:flex-initial"
-          >
-            <option value="ALL">🏪 ทุกร้านค้า / จุดขาย</option>
-            {staffStores.map((st) => (
-              <option key={st.id} value={st.id}>
-                🏪 {st.name} (@{st.username})
-              </option>
-            ))}
-          </select>
+            onChange={(val) => {
+              setDestinationFilter(val);
+              setCurrentPage(1);
+            }}
+            options={[
+              { value: 'ALL', label: 'ทุกร้านค้า', count: transactions.length },
+              ...staffStores.map((st) => ({
+                value: String(st.id),
+                label: st.name,
+                count: transactions.filter((tx) => {
+                  const info = getStoreInfo(tx);
+                  return info?.id === st.id;
+                }).length,
+              })),
+            ]}
+            className="flex-1 md:w-68"
+          />
 
           {/* Date Filter */}
           <select
@@ -908,18 +893,32 @@ export default function AdminStockInPage() {
                     <span>ร้านค้าที่รับเข้า</span>
                     <span className="text-red-500">*</span>
                   </label>
-                  <select
-                    value={targetStoreId}
-                    onChange={(e) => setTargetStoreId(e.target.value)}
-                    required
-                    className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-amber-300 bg-white font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
-                  >
-                    {staffStores.map((st) => (
-                      <option key={st.id} value={st.id}>
-                        🏪 {st.name}
-                      </option>
-                    ))}
-                  </select>
+                  <SearchableSelect
+                    options={staffStores.map((st) => {
+                      const count = ingredients.filter((i) => i.storeId === st.id).length;
+                      return {
+                        value: String(st.id),
+                        label: `🏪 ${st.name} (มี ${count} วัตถุดิบ)`,
+                      };
+                    })}
+                    value={String(targetStoreId || '')}
+                    onChange={(newStoreId) => {
+                      setTargetStoreId(newStoreId);
+                      setFormError(null);
+                      // Clear ingredients when store changes to avoid store mismatch
+                      setFormItems((prev) =>
+                        prev.map((item) => ({
+                          ...item,
+                          ingredientId: '',
+                          quantity: '',
+                          costPerUnit: '',
+                        }))
+                      );
+                      setActiveRowSearchIdx(null);
+                    }}
+                    searchPlaceholder="พิมพ์ชื่อร้านค้า..."
+                    className="w-full"
+                  />
                 </div>
 
                 {/* PO / Invoice Number */}
@@ -999,7 +998,7 @@ export default function AdminStockInPage() {
                   const newBalance = storeStock + inboundQty;
                   const rowSubtotal = inboundQty * (parseFloat(item.costPerUnit) || 0);
                   const isSearchingThisRow = activeRowSearchIdx === idx;
-                  const filteredRowIngs = getRowFilteredIngredients(idx);
+                  const { storeMatched } = getRowFilteredIngredients(idx);
 
                   return (
                     <div
@@ -1046,46 +1045,69 @@ export default function AdminStockInPage() {
                               </div>
 
                               {/* Search Dropdown Popover */}
-                              <div className="absolute top-full left-0 right-0 mt-1 bg-white rounded-2xl shadow-2xl border border-slate-200 z-[70] max-h-56 overflow-y-auto divide-y divide-slate-100">
-                                {filteredRowIngs.length === 0 ? (
-                                  <div className="p-3.5 text-center text-xs text-slate-400">
-                                    ไม่พบวัตถุดิบที่ตรงกับ &ldquo;{rowSearchTexts[idx]}&rdquo;
+                              <div className="absolute top-full left-0 right-0 mt-1 bg-white rounded-2xl shadow-2xl border border-slate-200 z-[70] max-h-64 overflow-y-auto divide-y divide-slate-100">
+                                {!targetStoreId ? (
+                                  <div className="p-4 text-center text-xs text-amber-900 bg-amber-50">
+                                    <AlertCircle className="w-5 h-5 text-amber-600 mx-auto mb-1.5" />
+                                    <p className="font-bold">ยังไม่ได้เลือกร้านค้าที่รับเข้า</p>
+                                    <p className="text-[11px] text-amber-700 mt-1">
+                                      กรุณาคลิกเลือก "ร้านค้าที่รับเข้า" ด้านบนก่อนเลือกรายการวัตถุดิบ
+                                    </p>
+                                  </div>
+                                ) : storeMatched.length === 0 ? (
+                                  <div className="p-4 text-center text-xs text-slate-500">
+                                    {rowSearchTexts[idx] ? (
+                                      <span>ไม่พบวัตถุดิบในร้าน {targetStoreObj?.name} ที่ตรงกับ &ldquo;{rowSearchTexts[idx]}&rdquo;</span>
+                                    ) : (
+                                      <div>
+                                        <p className="font-bold text-slate-700">ร้านนี้ยังไม่มีรายการวัตถุดิบในระบบ</p>
+                                        <p className="text-[11px] text-slate-400 mt-1">
+                                          กรุณาไปเพิ่มวัตถุดิบของร้าน {targetStoreObj?.name || ''} ที่เมนูจัดการวัตถุดิบก่อน
+                                        </p>
+                                      </div>
+                                    )}
                                   </div>
                                 ) : (
-                                  filteredRowIngs.map((ing) => {
-                                    const inStoreStock = currentStoreStockMap.get(ing.id) ?? 0;
-                                    return (
-                                      <button
-                                        key={ing.id}
-                                        type="button"
-                                        onClick={() => {
-                                          handleItemChange(idx, 'ingredientId', String(ing.id));
-                                          setActiveRowSearchIdx(null);
-                                          setRowSearchTexts((prev) => ({ ...prev, [idx]: '' }));
-                                        }}
-                                        className={`w-full text-left p-2.5 hover:bg-emerald-50 transition-colors flex items-center justify-between gap-2 group cursor-pointer ${
-                                          String(ing.id) === item.ingredientId ? 'bg-emerald-50/70 font-bold' : ''
-                                        }`}
-                                      >
-                                        <div className="min-w-0">
-                                          <div className="font-bold text-xs text-slate-800 group-hover:text-emerald-700 flex items-center gap-1.5 truncate">
-                                            <Package className="w-3.5 h-3.5 text-slate-400 group-hover:text-emerald-600 shrink-0" />
-                                            <span className="truncate">{ing.name}</span>
-                                            <span className="font-mono text-[10px] text-slate-400 shrink-0">({ing.code})</span>
+                                  <>
+                                    {/* Section 1: Ingredients in this store */}
+                                    <div className="px-3 py-1.5 bg-slate-100/90 text-[10px] font-bold text-slate-700 uppercase tracking-wider flex items-center justify-between sticky top-0 z-10 backdrop-blur-xs">
+                                      <span>🏪 วัตถุดิบในร้าน {targetStoreObj?.name || 'ที่เลือก'} ({storeMatched.length} รายการ)</span>
+                                    </div>
+                                    {storeMatched.map((ing) => {
+                                      const inStoreStock = currentStoreStockMap.get(ing.id) ?? 0;
+                                      return (
+                                        <button
+                                          key={ing.id}
+                                          type="button"
+                                          onClick={() => {
+                                            handleItemChange(idx, 'ingredientId', String(ing.id));
+                                            setActiveRowSearchIdx(null);
+                                            setRowSearchTexts((prev) => ({ ...prev, [idx]: '' }));
+                                          }}
+                                          className={`w-full text-left p-2.5 hover:bg-emerald-50 transition-colors flex items-center justify-between gap-2 group cursor-pointer ${
+                                            String(ing.id) === item.ingredientId ? 'bg-emerald-50/70 font-bold' : ''
+                                          }`}
+                                        >
+                                          <div className="min-w-0">
+                                            <div className="font-bold text-xs text-slate-800 group-hover:text-emerald-700 flex items-center gap-1.5 truncate">
+                                              <Package className="w-3.5 h-3.5 text-slate-400 group-hover:text-emerald-600 shrink-0" />
+                                              <span className="truncate">{ing.name}</span>
+                                              <span className="font-mono text-[10px] text-slate-400 shrink-0">({ing.code})</span>
+                                            </div>
+                                            <div className="text-[10px] text-slate-400 mt-0.5 truncate">
+                                              หมวด: {ing.category || 'ทั่วไป'} • ต้นทุน ฿{Number(ing.costPerUnit || 0).toFixed(2)}/{ing.unit}
+                                            </div>
                                           </div>
-                                          <div className="text-[10px] text-slate-400 mt-0.5 truncate">
-                                            หมวด: {ing.category || 'ทั่วไป'} • ต้นทุน ฿{Number(ing.costPerUnit || 0).toFixed(2)}/{ing.unit}
+                                          <div className="text-right shrink-0">
+                                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 group-hover:bg-emerald-100 group-hover:text-emerald-800">
+                                              ในร้านเหลือ: {inStoreStock.toLocaleString()} {ing.unit}
+                                            </span>
+                                            <div className="text-[10px] text-emerald-600 font-bold mt-0.5">+ เลือกแถวนี้</div>
                                           </div>
-                                        </div>
-                                        <div className="text-right shrink-0">
-                                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 group-hover:bg-emerald-100 group-hover:text-emerald-800">
-                                            ในร้านเหลือ: {inStoreStock.toLocaleString()} {ing.unit}
-                                          </span>
-                                          <div className="text-[10px] text-emerald-600 font-bold mt-0.5">+ เลือกแถวนี้</div>
-                                        </div>
-                                      </button>
-                                    );
-                                  })
+                                        </button>
+                                      );
+                                    })}
+                                  </>
                                 )}
                               </div>
                             </div>
@@ -1093,13 +1115,19 @@ export default function AdminStockInPage() {
                             <button
                               type="button"
                               onClick={() => {
+                                if (!targetStoreId) {
+                                  setFormError('กรุณาเลือกร้านค้าที่รับเข้าก่อนเลือกรายการวัตถุดิบ');
+                                  return;
+                                }
                                 setActiveRowSearchIdx(idx);
                                 setRowSearchTexts((prev) => ({ ...prev, [idx]: '' }));
                               }}
                               className={`w-full px-2.5 py-1.5 text-xs rounded-xl border text-left flex items-center justify-between gap-2 transition-all cursor-pointer ${
                                 selectedIng
                                   ? 'bg-white border-slate-300 text-slate-800 hover:border-emerald-500 hover:shadow-xs'
-                                  : 'bg-amber-50/80 border-amber-300 text-amber-800 hover:bg-amber-100/70'
+                                  : !targetStoreId
+                                  ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                                  : 'bg-white border-dashed border-slate-300 text-slate-400 hover:border-emerald-500 hover:text-slate-600'
                               }`}
                             >
                               <div className="flex items-center gap-1.5 truncate min-w-0">
@@ -1109,8 +1137,10 @@ export default function AdminStockInPage() {
                                     {selectedIng.name}{' '}
                                     <span className="font-mono font-normal text-slate-400 text-[10px]">({selectedIng.code})</span>
                                   </span>
+                                ) : !targetStoreId ? (
+                                  <span className="text-amber-800 font-semibold truncate">⚠️ กรุณาเลือกร้านค้าที่รับเข้าก่อน *</span>
                                 ) : (
-                                  <span className="text-amber-800 font-semibold truncate">🔍 คลิกเพื่อค้นหาวัตถุดิบแถวนี้...</span>
+                                  <span className="text-slate-400 font-medium truncate">-- คลิกเพื่อเลือกวัตถุดิบ * --</span>
                                 )}
                               </div>
                               <div className="shrink-0 flex items-center gap-1.5">
@@ -1119,8 +1149,12 @@ export default function AdminStockInPage() {
                                     เหลือ: {storeStock.toLocaleString()} {selectedIng.unit}
                                   </span>
                                 )}
-                                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200">
-                                  ค้นหา/เปลี่ยน
+                                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-lg border ${
+                                  !targetStoreId
+                                    ? 'bg-amber-100 text-amber-800 border-amber-300'
+                                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                }`}>
+                                  {!targetStoreId ? 'เลือกร้านก่อน' : 'ค้นหา/เลือก'}
                                 </span>
                               </div>
                             </button>

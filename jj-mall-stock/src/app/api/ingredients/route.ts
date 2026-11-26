@@ -92,11 +92,10 @@ export async function GET(req: NextRequest) {
       storeBalances[store.id] = await calculateStoreReconciliation(store.id);
     }
 
-    const defaultStore = staffStores[0] || null;
     const enrichedIngredients = visibleIngredients.map((ing) => ({
       ...ing,
-      storeId: ing.storeId ?? defaultStore?.id ?? null,
-      store: ing.store ?? defaultStore,
+      storeId: ing.storeId ?? null,
+      store: ing.store ?? null,
     }));
 
     return NextResponse.json({
@@ -140,34 +139,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Check duplicate code
-    const existing = await prisma.ingredient.findUnique({
-      where: { code: code.trim().toUpperCase() },
-    });
-
-    if (existing) {
-      return NextResponse.json(
-        { success: false, message: `รหัสวัตถุดิบ "${code}" มีอยู่ในระบบแล้ว กรุณาใช้รหัสอื่น` },
-        { status: 409 }
-      );
-    }
-
-    // Check duplicate name
-    const existingName = await prisma.ingredient.findFirst({
-      where: { name: name.trim() },
-    });
-
-    if (existingName) {
-      return NextResponse.json(
-        { success: false, message: `ชื่อวัตถุดิบ "${name.trim()}" มีอยู่ในระบบแล้ว (รหัส: ${existingName.code}) ไม่สามารถเพิ่มซ้ำได้` },
-        { status: 409 }
-      );
-    }
-
-    const initialStock = currentStock !== undefined && currentStock !== '' ? Number(currentStock) : 0;
-    const safetyStock = minStock !== undefined && minStock !== '' ? Number(minStock) : 0;
-    const unitCost = costPerUnit !== undefined && costPerUnit !== '' ? Number(costPerUnit) : 0;
-
     let targetStoreId: number | null =
       storeId && storeId !== '' && storeId !== 'CENTRAL' ? Number(storeId) : null;
     if (!targetStoreId) {
@@ -178,6 +149,43 @@ export async function POST(req: NextRequest) {
       });
       targetStoreId = firstStore?.id ?? null;
     }
+
+    const cleanCode = code.trim().toUpperCase();
+    const cleanName = name.trim();
+
+    // Check duplicate code within the store
+    const existing = await prisma.ingredient.findFirst({
+      where: {
+        code: cleanCode,
+        storeId: targetStoreId,
+      },
+    });
+
+    if (existing) {
+      return NextResponse.json(
+        { success: false, message: `รหัสวัตถุดิบ "${cleanCode}" มีอยู่ในร้านค้านี้แล้ว กรุณาใช้รหัสอื่น` },
+        { status: 409 }
+      );
+    }
+
+    // Check duplicate name within the store (different stores can have the same ingredient name)
+    const existingName = await prisma.ingredient.findFirst({
+      where: {
+        name: cleanName,
+        storeId: targetStoreId,
+      },
+    });
+
+    if (existingName) {
+      return NextResponse.json(
+        { success: false, message: `ชื่อวัตถุดิบ "${cleanName}" มีอยู่ในร้านค้านี้แล้ว (รหัส: ${existingName.code}) ไม่สามารถเพิ่มซ้ำในร้านเดียวกันได้` },
+        { status: 409 }
+      );
+    }
+
+    const initialStock = currentStock !== undefined && currentStock !== '' ? Number(currentStock) : 0;
+    const safetyStock = minStock !== undefined && minStock !== '' ? Number(minStock) : 0;
+    const unitCost = costPerUnit !== undefined && costPerUnit !== '' ? Number(costPerUnit) : 0;
 
     const ingredient = await prisma.ingredient.create({
       data: {

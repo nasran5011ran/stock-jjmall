@@ -1,0 +1,17 @@
+{
+  "name": "JJ Mall POS - หน้าขาย",
+  "short_name": "JJ Mall POS",
+  "description": "ระบบขายหน้าร้าน JJ Mall POS Coffee",
+  "start_url": "/staff/sales",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#8B4513",
+  "icons": [
+    {
+      "src": "/images/coffee-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

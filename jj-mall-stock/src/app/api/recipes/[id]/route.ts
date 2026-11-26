@@ -26,10 +26,22 @@ export async function GET(
     const recipe = await prisma.recipe.findUnique({
       where: { id: recipeId },
       include: {
-        product: true,
+        product: {
+          include: {
+            store: {
+              select: { id: true, name: true, username: true },
+            },
+          },
+        },
         items: {
           include: {
-            ingredient: true,
+            ingredient: {
+              include: {
+                store: {
+                  select: { id: true, name: true, username: true },
+                },
+              },
+            },
           },
         },
       },
@@ -83,6 +95,26 @@ export async function PUT(
       return NextResponse.json({ success: false, message: 'กรุณาระบุวัตถุดิบอย่างน้อย 1 รายการ' }, { status: 400 });
     }
 
+    // Check if recipe exists and retrieve product store info
+    const existingRecipe = await prisma.recipe.findUnique({
+      where: { id: recipeId },
+      include: {
+        product: {
+          include: {
+            store: {
+              select: { id: true, name: true, username: true },
+            },
+          },
+        },
+      },
+    });
+
+    if (!existingRecipe) {
+      return NextResponse.json({ success: false, message: 'ไม่พบสูตรการผลิตที่ต้องการแก้ไข' }, { status: 404 });
+    }
+
+    const product = existingRecipe.product;
+
     // Validate that all items specify a valid existing ingredientId
     for (const it of items) {
       const ingId = Number(it.ingredientId);
@@ -105,11 +137,21 @@ export async function PUT(
       return NextResponse.json({ success: false, message: 'กรุณาระบุวัตถุดิบอย่างน้อย 1 รายการ' }, { status: 400 });
     }
 
-    // Verify all ingredient IDs exist in database
+    // Verify all ingredient IDs exist in database with store info
     const ingredientIds = validItems.map((it: any) => Number(it.ingredientId));
     const existingIngs = await prisma.ingredient.findMany({
       where: { id: { in: ingredientIds } },
-      select: { id: true, unit: true },
+      select: {
+        id: true,
+        name: true,
+        code: true,
+        unit: true,
+        storeId: true,
+        costPerUnit: true,
+        store: {
+          select: { id: true, name: true, username: true },
+        },
+      },
     });
     if (existingIngs.length !== ingredientIds.length) {
       return NextResponse.json(
@@ -117,6 +159,23 @@ export async function PUT(
         { status: 400 }
       );
     }
+
+    // Validate store matching: ingredients must belong to the same store as the product
+    if (product?.storeId) {
+      const mismatched = existingIngs.find((ing) => ing.storeId && ing.storeId !== product.storeId);
+      if (mismatched) {
+        const prodStoreName = product.store?.name || `ร้านรหัส ${product.storeId}`;
+        const ingStoreName = mismatched.store?.name || `ร้านรหัส ${mismatched.storeId}`;
+        return NextResponse.json(
+          {
+            success: false,
+            message: `วัตถุดิบ "${mismatched.name}" เป็นของร้าน "${ingStoreName}" ไม่ตรงกับสินค้า "${product.name}" ซึ่งสังกัดร้าน "${prodStoreName}" กรุณาเลือกเฉพาะวัตถุดิบของร้าน "${prodStoreName}"`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     const ingMap = new Map(existingIngs.map((i) => [i.id, i]));
 
     // Delete existing recipe items and recreate (Strict existing ingredients only)
@@ -150,10 +209,22 @@ export async function PUT(
     const updatedRecipe = await prisma.recipe.findUnique({
       where: { id: recipeId },
       include: {
-        product: true,
+        product: {
+          include: {
+            store: {
+              select: { id: true, name: true, username: true },
+            },
+          },
+        },
         items: {
           include: {
-            ingredient: true,
+            ingredient: {
+              include: {
+                store: {
+                  select: { id: true, name: true, username: true },
+                },
+              },
+            },
           },
         },
       },

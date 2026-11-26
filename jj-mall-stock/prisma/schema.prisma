@@ -21,6 +21,7 @@ enum AdjustmentStatus {
 enum RequisitionStatus {
   PENDING
   APPROVED
+  COMPLETED
   REJECTED
 }
 
@@ -84,7 +85,7 @@ model Product {
 
 model Ingredient {
   id                   Int                   @id @default(autoincrement())
-  code                 String                @unique
+  code                 String
   name                 String
   category             String?
   unit                 String                // กรัม, ใบ, ชิ้น, หลอด, ลิตร, ฯลฯ
@@ -103,6 +104,7 @@ model Ingredient {
   stockAdjustmentItems StockAdjustmentItem[]
   stockRequisitionItems StockRequisitionItem[]
 
+  @@unique([code, storeId])
   @@map("ingredients")
 }
 
