@@ -215,20 +215,27 @@ export default function ProductsPage() {
     dropUp: boolean;
   } | null>(null);
 
-  // Available ingredients for Add/Edit Modal (clean & deduplicated so each ingredient name appears only ONCE)
+  // Available ingredients for Add/Edit Modal (อิงร้านหลัก 19 'คอฟฟี่-เจเจ มอลล์(จตุจักร)' เมื่อเลือกทุกร้าน หรืออิงร้านที่เลือก)
+  const currentModalStoreName = useMemo(() => {
+    if (formData.storeId) {
+      const found = staffStores.find((s) => s.id === Number(formData.storeId));
+      return found?.name || `ร้านรหัส ${formData.storeId}`;
+    }
+    const mainStore = staffStores.find((s) => s.id === 19);
+    return mainStore?.name || 'คอฟฟี่-เจเจ มอลล์(จตุจักร)';
+  }, [formData.storeId, staffStores]);
+
   const modalAvailableIngredients = useMemo(() => {
-    const targetStoreId = formData.storeId ? Number(formData.storeId) : null;
+    // ถ้าระบุร้าน ให้ใช้ร้านนั้น ถ้าเป็นทุกร้าน (ว่าง) ให้อิงร้านหลัก ID 19 (คอฟฟี่-เจเจ มอลล์(จตุจักร))
+    const targetStoreId = formData.storeId ? Number(formData.storeId) : 19;
     const storeBalances = targetStoreId && ingredientsData?.storeBalances ? (ingredientsData.storeBalances[targetStoreId] || []) : [];
     const storeBalanceMap = new Map<number, number>(storeBalances.map((b: any) => [Number(b.ingredientId), Number(b.expectedStock || 0)]));
 
-    let source = allIngredients;
-    if (targetStoreId) {
-      const storeSpecific = allIngredients.filter(
-        (ing: any) => !ing.storeId || Number(ing.storeId) === targetStoreId
-      );
-      if (storeSpecific.length > 0) {
-        source = storeSpecific;
-      }
+    let source = allIngredients.filter(
+      (ing: any) => Number(ing.storeId) === targetStoreId
+    );
+    if (source.length === 0) {
+      source = allIngredients.filter((ing: any) => Number(ing.storeId) === 19 || !ing.storeId);
     }
 
     // Deduplicate by clean ingredient name (e.g. "น้ำสตรอว์เบอร์รีเข้มข้น (Strawberry Juice)" -> normalized name)
@@ -242,12 +249,11 @@ export default function ProductsPage() {
 
     const seenMap = new Map<string, any>();
 
-    // Priority 1: items from main store (ID 19 "คอฟฟี่-เจเจ มอลล์(จตุจักร)") or targetStoreId
+    // กรองไม่ให้มีชื่อซ้ำซ้อนในรายการ
     source.forEach((ing: any) => {
       const key = normalizeName(ing.name) || (ing.name || '').trim().toLowerCase();
       if (!key) return;
-      const isPreferred = (targetStoreId && Number(ing.storeId) === targetStoreId) || Number(ing.storeId) === 19;
-      if (!seenMap.has(key) || isPreferred) {
+      if (!seenMap.has(key)) {
         seenMap.set(key, ing);
       }
     });
@@ -256,7 +262,7 @@ export default function ProductsPage() {
 
     return uniqueList.map((ing: any) => {
       const ingId = Number(ing.id);
-      const expectedStock = targetStoreId && storeBalanceMap.has(ingId)
+      const expectedStock = storeBalanceMap.has(ingId)
         ? (storeBalanceMap.get(ingId) ?? 0)
         : Number(ing.currentStock || 0);
 
@@ -389,11 +395,12 @@ export default function ProductsPage() {
     return staffStores.find((s) => s.id === storeId) || editRecipeProduct?.store || null;
   }, [recipeStoreId, editRecipeProduct, staffStores]);
 
-  // Strictly filter ingredients to ONLY the store of this product
+  // Strictly filter ingredients to ONLY the store of this product (defaults to main store 19 'คอฟฟี่-เจเจ มอลล์(จตุจักร)')
   const storeAvailableIngredients = useMemo(() => {
-    const storeId = editRecipeProduct?.storeId || editRecipeProduct?.store?.id || recipeStoreId;
-    if (!storeId) return allIngredients;
-    return allIngredients.filter((ing: any) => Number(ing.storeId) === Number(storeId));
+    const storeId = editRecipeProduct?.storeId || editRecipeProduct?.store?.id || recipeStoreId || 19;
+    const filtered = allIngredients.filter((ing: any) => Number(ing.storeId) === Number(storeId));
+    if (filtered.length > 0) return filtered;
+    return allIngredients.filter((ing: any) => Number(ing.storeId) === 19);
   }, [allIngredients, editRecipeProduct, recipeStoreId]);
 
   const recipeStoreBalancesMap = useMemo(() => {
@@ -1712,6 +1719,10 @@ export default function ProductsPage() {
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
                           {modalRecipeItems.length} รายการ
                         </span>
+                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-600 text-white shadow-xs inline-flex items-center gap-1">
+                          <Store className="w-3 h-3" />
+                          <span>สต็อกร้าน: {currentModalStoreName}</span>
+                        </span>
                       </div>
                       <p className="text-[11px] text-slate-500 mt-0.5">
                         ระบุวัตถุดิบและปริมาณต่อ 1 {formData.unit || 'แก้ว'} เพื่อตัดสต็อกอัตโนมัติเมื่อกดขายหน้าร้าน POS (ต้องมีอย่างน้อย 1 รายการ)
@@ -1935,10 +1946,16 @@ export default function ProductsPage() {
                     className="bg-white rounded-2xl shadow-2xl border border-slate-300 overflow-hidden flex flex-col ring-4 ring-black/15 animate-in fade-in duration-100 max-w-[92vw]"
                   >
                     <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-xs font-bold text-slate-700 shrink-0">
-                      <span className="flex items-center gap-1.5">
-                        <Layers className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>เลือกวัตถุดิบ ({filtered.length} รายการ)</span>
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="flex items-center gap-1.5">
+                          <Layers className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>เลือกวัตถุดิบ ({filtered.length} รายการ)</span>
+                        </span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-600 text-white font-bold inline-flex items-center gap-1">
+                          <Store className="w-2.5 h-2.5" />
+                          <span>สต็อกร้าน: {currentModalStoreName}</span>
+                        </span>
+                      </div>
                       <button
                         type="button"
                         onClick={() => {

@@ -139,6 +139,7 @@ function getProductStockStatus(product: ProductItem) {
 
   let isAvailable = true;
   let maxServings = 999999;
+  let hasZeroStock = false;
   const missingForOne: IngredientShortage[] = [];
 
   for (const item of product.recipe.items) {
@@ -151,6 +152,9 @@ function getProductStockStatus(product: ProductItem) {
       }
       if (inStore < needed) {
         isAvailable = false;
+        if (inStore <= 0) {
+          hasZeroStock = true;
+        }
         missingForOne.push({
           id: item.ingredient.id,
           name: item.ingredient.name,
@@ -169,6 +173,7 @@ function getProductStockStatus(product: ProductItem) {
     hasRecipe: true,
     isAvailable,
     maxServings,
+    hasZeroStock,
     missingForOne,
   };
 }
@@ -257,9 +262,15 @@ function showInsufficientStockAlert(options: {
   }>;
   maxServings?: number;
 }) {
+  const hasZeroStock = options.shortages.some((s) => s.inStore <= 0);
+  const defaultTitle = hasZeroStock ? '❌ ไม่มีวัตถุดิบในสต็อก' : '⚠️ วัตถุดิบไม่พอขาย';
+  const defaultSubtitle = hasZeroStock
+    ? 'ไม่สามารถทำรายการได้ เนื่องจากไม่มีวัตถุดิบในสต็อก'
+    : 'ไม่สามารถทำรายการได้ เนื่องจากวัตถุดิบไม่เพียงพอ';
+
   const {
-    title = 'วัตถุดิบในร้านไม่พอขาย',
-    subtitle = 'ไม่สามารถทำรายการได้เนื่องจากวัตถุดิบไม่เพียงพอ',
+    title = defaultTitle,
+    subtitle = defaultSubtitle,
     productName,
     targetQty,
     unit = 'แก้ว',
@@ -269,15 +280,27 @@ function showInsufficientStockAlert(options: {
 
   const shortagesHtml = shortages
     .map(
-      (s) => `
+      (s) => {
+        const isZero = s.inStore <= 0;
+        const statusLabel = isZero ? 'ไม่มีวัตถุดิบในสต็อก' : 'วัตถุดิบไม่พอขาย';
+        const badgeBg = isZero ? '#fee2e2' : '#fef3c7';
+        const badgeColor = isZero ? '#b91c1c' : '#b45309';
+        const badgeBorder = isZero ? '#fca5a5' : '#fde68a';
+
+        return `
       <div style="background-color: #fef2f2; border: 1px solid #fecaca; border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; text-align: left;">
-        <div style="font-weight: 700; color: #b91c1c; font-size: 13px; margin-bottom: 6px;">
-          • วัตถุดิบ: ${s.name}
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
+          <div style="font-weight: 700; color: #b91c1c; font-size: 13px;">
+            • ${s.name}
+          </div>
+          <span style="font-size: 10px; font-weight: 800; background: ${badgeBg}; color: ${badgeColor}; border: 1px solid ${badgeBorder}; padding: 2px 8px; border-radius: 9999px;">
+            ${statusLabel}
+          </span>
         </div>
         <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; font-size: 11px; color: #475569;">
           <div style="background: white; border: 1px solid #fee2e2; border-radius: 8px; padding: 6px 8px; text-align: center;">
             <div style="color: #64748b; font-size: 10px;">คงเหลือในร้าน</div>
-            <div style="font-weight: 700; color: #047857; font-size: 12px; margin-top: 2px;">${formatQty(s.inStore)} ${s.unit}</div>
+            <div style="font-weight: 700; color: ${isZero ? '#dc2626' : '#047857'}; font-size: 12px; margin-top: 2px;">${isZero ? '0 (ไม่มี)' : `${formatQty(s.inStore)} ${s.unit}`}</div>
           </div>
           <div style="background: white; border: 1px solid #fee2e2; border-radius: 8px; padding: 6px 8px; text-align: center;">
             <div style="color: #64748b; font-size: 10px;">ต้องใช้</div>
@@ -289,7 +312,8 @@ function showInsufficientStockAlert(options: {
           </div>
         </div>
       </div>
-    `
+    `;
+      }
     )
     .join('');
 
@@ -517,9 +541,12 @@ export default function SalesPage() {
     const stockStatus = getProductStockStatus(product);
 
     if (!stockStatus.isAvailable) {
+      const hasZero = stockStatus.hasZeroStock;
       showInsufficientStockAlert({
-        title: '⚠️ วัตถุดิบไม่พอขาย',
-        subtitle: `วัตถุดิบในร้านไม่เพียงพอสำหรับการขาย ${product.name} (1 ${product.unit})`,
+        title: hasZero ? '❌ ไม่มีวัตถุดิบในสต็อก' : '⚠️ วัตถุดิบไม่พอขาย',
+        subtitle: hasZero
+          ? `ไม่สามารถขาย ${product.name} ได้ เนื่องจากไม่มีวัตถุดิบในสต็อก`
+          : `วัตถุดิบในร้านไม่เพียงพอสำหรับการขาย ${product.name} (1 ${product.unit})`,
         productName: product.name,
         targetQty: 1,
         unit: product.unit,
@@ -527,9 +554,17 @@ export default function SalesPage() {
         maxServings: 0,
       });
       setErrorMessage(
-        `ไม่สามารถขาย "${product.name}" ได้: วัตถุดิบในร้านไม่เพียงพอ (${stockStatus.missingForOne
-          .map((m) => `${m.name} คงเหลือ ${formatQty(m.inStore)} ขาดอีก ${formatQty(m.missing)} ${m.unit}`)
-          .join(', ')})`
+        hasZero
+          ? `ไม่สามารถขาย "${product.name}" ได้: ไม่มีวัตถุดิบในสต็อก (${stockStatus.missingForOne
+              .map((m) =>
+                m.inStore <= 0
+                  ? `${m.name} ไม่มีในสต็อก (คงเหลือ 0)`
+                  : `${m.name} คงเหลือ ${formatQty(m.inStore)} ขาดอีก ${formatQty(m.missing)} ${m.unit}`
+              )
+              .join(', ')})`
+          : `ไม่สามารถขาย "${product.name}" ได้: วัตถุดิบไม่พอขาย (${stockStatus.missingForOne
+              .map((m) => `${m.name} คงเหลือ ${formatQty(m.inStore)} ขาดอีก ${formatQty(m.missing)} ${m.unit}`)
+              .join(', ')})`
       );
       return;
     }
@@ -542,9 +577,12 @@ export default function SalesPage() {
 
     const cartCheck = checkCartStock(candidateCart);
     if (!cartCheck.isValid) {
+      const hasZero = cartCheck.shortages.some((s) => s.inStore <= 0);
       showInsufficientStockAlert({
-        title: '❌ วัตถุดิบไม่พอขาย',
-        subtitle: `ไม่สามารถเพิ่ม "${product.name}" เป็นจำนวน ${targetQty} ${product.unit} ได้ เนื่องจากวัตถุดิบในร้านไม่เพียงพอ`,
+        title: hasZero ? '❌ ไม่มีวัตถุดิบในสต็อก' : '⚠️ วัตถุดิบไม่พอขาย',
+        subtitle: hasZero
+          ? `ไม่สามารถเพิ่ม "${product.name}" เป็นจำนวน ${targetQty} ${product.unit} ได้ เนื่องจากไม่มีวัตถุดิบในสต็อก`
+          : `ไม่สามารถเพิ่ม "${product.name}" เป็นจำนวน ${targetQty} ${product.unit} ได้ เนื่องจากวัตถุดิบไม่พอขาย`,
         productName: product.name,
         targetQty,
         unit: product.unit,
@@ -552,9 +590,17 @@ export default function SalesPage() {
         maxServings: stockStatus.maxServings,
       });
       setErrorMessage(
-        `วัตถุดิบไม่พอขายสำหรับ ${targetQty} ${product.unit} (${cartCheck.shortages
-          .map((s) => `${s.name} ขาดอีก ${formatQty(s.missing)} ${s.unit}`)
-          .join(', ')})`
+        hasZero
+          ? `ไม่สามารถขาย ${product.name}: ไม่มีวัตถุดิบในสต็อก (${cartCheck.shortages
+              .map((s) =>
+                s.inStore <= 0
+                  ? `${s.name} ไม่มีในสต็อก`
+                  : `${s.name} ขาดอีก ${formatQty(s.missing)} ${s.unit}`
+              )
+              .join(', ')})`
+          : `วัตถุดิบไม่พอขายสำหรับ ${targetQty} ${product.unit} (${cartCheck.shortages
+              .map((s) => `${s.name} ขาดอีก ${formatQty(s.missing)} ${s.unit}`)
+              .join(', ')})`
       );
       return;
     }
@@ -580,10 +626,13 @@ export default function SalesPage() {
 
     const cartCheck = checkCartStock(candidateCart);
     if (!cartCheck.isValid) {
+      const isZero = cartCheck.shortages.some((s) => s.inStore <= 0);
       const stockStatus = getProductStockStatus(existing.product);
       showInsufficientStockAlert({
-        title: '❌ วัตถุดิบไม่พอขาย',
-        subtitle: `ไม่สามารถเพิ่ม "${existing.product.name}" เป็น ${targetQty} ${existing.product.unit} ได้`,
+        title: isZero ? '❌ ไม่มีวัตถุดิบในสต็อก' : '⚠️ วัตถุดิบไม่พอขาย',
+        subtitle: isZero
+          ? `ไม่สามารถเพิ่ม "${existing.product.name}" เป็น ${targetQty} ${existing.product.unit} ได้ เนื่องจากไม่มีวัตถุดิบในสต็อก`
+          : `ไม่สามารถเพิ่ม "${existing.product.name}" เป็น ${targetQty} ${existing.product.unit} ได้ เนื่องจากวัตถุดิบไม่พอขาย`,
         productName: existing.product.name,
         targetQty,
         unit: existing.product.unit,
@@ -591,9 +640,17 @@ export default function SalesPage() {
         maxServings: stockStatus.maxServings,
       });
       setErrorMessage(
-        `วัตถุดิบไม่พอขายสำหรับ ${existing.product.name} ${targetQty} ${existing.product.unit} (${cartCheck.shortages
-          .map((s) => `${s.name} ขาดอีก ${formatQty(s.missing)} ${s.unit}`)
-          .join(', ')})`
+        isZero
+          ? `ไม่สามารถเพิ่ม ${existing.product.name}: ไม่มีวัตถุดิบในสต็อก (${cartCheck.shortages
+              .map((s) =>
+                s.inStore <= 0
+                  ? `${s.name} ไม่มีในสต็อก`
+                  : `${s.name} ขาดอีก ${formatQty(s.missing)} ${s.unit}`
+              )
+              .join(', ')})`
+          : `วัตถุดิบไม่พอขายสำหรับ ${existing.product.name} ${targetQty} ${existing.product.unit} (${cartCheck.shortages
+              .map((s) => `${s.name} ขาดอีก ${formatQty(s.missing)} ${s.unit}`)
+              .join(', ')})`
       );
       return;
     }
@@ -953,7 +1010,7 @@ export default function SalesPage() {
                       {isOutOfStock ? (
                         <span className="absolute top-2 right-2 z-10 px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black flex items-center gap-1 shadow-xs">
                           <AlertCircle className="w-3 h-3" />
-                          <span>ไม่พอขาย</span>
+                          <span>{stockStatus.hasZeroStock ? 'ไม่มีวัตถุดิบ' : 'ไม่พอขาย'}</span>
                         </span>
                       ) : inCart ? (
                         <span className="absolute top-2 right-2 z-10 w-6 h-6 rounded-full bg-emerald-600 text-white text-[11px] font-black flex items-center justify-center shadow-xs">
@@ -1000,7 +1057,7 @@ export default function SalesPage() {
                         {isOutOfStock && (
                           <div className="mt-2 py-1.5 px-2.5 rounded-xl bg-red-50/90 border border-red-200 text-[11px] font-bold text-red-600 flex items-center justify-center gap-1.5">
                             <AlertCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
-                            <span>วัตถุดิบไม่พอขาย</span>
+                            <span>{stockStatus.hasZeroStock ? 'ไม่มีวัตถุดิบในสต็อก' : 'วัตถุดิบไม่พอขาย'}</span>
                           </div>
                         )}
 

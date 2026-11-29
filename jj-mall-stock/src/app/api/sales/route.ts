@@ -252,17 +252,21 @@ export async function POST(req: NextRequest) {
     }
 
     if (missingIngredients.length > 0) {
+      const hasZero = missingIngredients.some((m) => m.inStore <= 0);
       const details = missingIngredients
-        .map(
-          (m) =>
-            `• ${m.name}: คงเหลือในร้าน ${Number(m.inStore.toFixed(2))} ${m.unit} (ขายจำนวนนี้ต้องใช้ ${Number(m.required.toFixed(2))} ${m.unit}, ขาดอีก ${Number(m.missing.toFixed(2))} ${m.unit})`
+        .map((m) =>
+          m.inStore <= 0
+            ? `• ${m.name}: ไม่มีวัตถุดิบในสต็อก (คงเหลือ 0 ${m.unit})`
+            : `• ${m.name}: วัตถุดิบไม่พอขาย (คงเหลือในร้าน ${Number(m.inStore.toFixed(2))} ${m.unit}, ขายจำนวนนี้ต้องใช้ ${Number(m.required.toFixed(2))} ${m.unit}, ขาดอีก ${Number(m.missing.toFixed(2))} ${m.unit})`
         )
         .join('\n');
 
       return NextResponse.json(
         {
           success: false,
-          message: `ไม่สามารถทำรายการขายได้ เนื่องจากวัตถุดิบในร้านไม่พอขาย:\n${details}`,
+          message: hasZero
+            ? `ไม่สามารถทำรายการขายได้ เนื่องจากไม่มีวัตถุดิบในสต็อก:\n${details}`
+            : `ไม่สามารถทำรายการขายได้ เนื่องจากวัตถุดิบในร้านไม่พอขาย:\n${details}`,
           missingIngredients,
         },
         { status: 400 }
