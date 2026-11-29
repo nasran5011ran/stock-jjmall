@@ -800,7 +800,6 @@ export default function ProductsPage() {
   const openAddModal = () => {
     setEditingProduct(null);
     setImagePreviewUrl(null);
-    const initialStoreId = selectedStore !== 'ALL' && selectedStore !== 'CENTRAL' ? selectedStore : '';
     setFormData({
       code: `PRD-${Math.floor(100 + Math.random() * 900)}`,
       name: '',
@@ -811,7 +810,7 @@ export default function ProductsPage() {
       minStock: '10',
       image: '',
       status: 'ACTIVE',
-      storeId: initialStoreId,
+      storeId: '',
     });
 
     // กำหนดแถวสูตรวัตถุดิบเริ่มต้น 1 แถว เพื่อให้ระบุสูตรได้ทันที
@@ -1557,47 +1556,6 @@ export default function ProductsPage() {
                         className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 font-medium"
                       />
                     </div>
-                  </div>
-
-                  {/* Store Owner (SearchableSelect matching filter style) */}
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center justify-between">
-                      <span className="flex items-center gap-1">
-                        <Store className="w-3 h-3 text-emerald-600" />
-                        <span>ร้านค้าเจ้าของเมนู</span>
-                      </span>
-                      {formData.storeId && (
-                        <button
-                          type="button"
-                          onClick={() => setFormData({ ...formData, storeId: '' })}
-                          className="text-[10px] text-slate-400 hover:text-emerald-700 font-semibold cursor-pointer"
-                        >
-                          ตั้งเป็นส่วนกลาง
-                        </button>
-                      )}
-                    </label>
-
-                    <SearchableSelect
-                      icon="store"
-                      defaultValue=""
-                      searchPlaceholder="ค้นหาร้านค้า..."
-                      value={String(formData.storeId || '')}
-                      onChange={(val) => setFormData({ ...formData, storeId: val === 'ALL' || val === 'CENTRAL' ? '' : val })}
-                      options={[
-                        {
-                          value: '',
-                          label: 'ร้านค้าทั้งหมด',
-                          count: products.length,
-                        },
-                        ...staffStores.map((st) => ({
-                          value: String(st.id),
-                          label: st.name,
-                          searchText: `${st.name} ${st.username}`,
-                          count: products.filter((p) => p.storeId === st.id || !p.storeId).length,
-                        })),
-                      ]}
-                      className="w-full"
-                    />
                   </div>
 
                   {/* Name */}
