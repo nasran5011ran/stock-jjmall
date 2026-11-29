@@ -215,6 +215,81 @@ export default function ProductsPage() {
     dropUp: boolean;
   } | null>(null);
 
+  // Store search & combobox state inside Add/Edit modal
+  const [storeSearchQuery, setStoreSearchQuery] = useState('ทุกร้านค้า (แสดงผลทุกร้าน)');
+  const [isStoreSearchOpen, setIsStoreSearchOpen] = useState(false);
+  const [storeDropdownPosition, setStoreDropdownPosition] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    dropUp: boolean;
+  } | null>(null);
+
+  const openStoreSearch = (el?: HTMLElement | null) => {
+    const target = el || (typeof document !== 'undefined' ? document.getElementById('admin-modal-store-input') : null);
+    if (target) {
+      const rect = target.getBoundingClientRect();
+      const popoverHeight = 250;
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const dropUp = spaceBelow < popoverHeight && rect.top > popoverHeight;
+
+      const targetTop = dropUp ? Math.max(10, rect.top - popoverHeight - 6) : rect.bottom + 6;
+      const targetWidth = Math.max(rect.width, 280);
+      const targetLeft = Math.max(12, Math.min(rect.left, window.innerWidth - targetWidth - 16));
+
+      setStoreDropdownPosition({
+        top: targetTop,
+        left: targetLeft,
+        width: targetWidth,
+        dropUp,
+      });
+    }
+    setIsStoreSearchOpen(true);
+  };
+
+  // Close store dropdown on outside click or Escape
+  useEffect(() => {
+    if (!isStoreSearchOpen) return;
+    const handleClickOutside = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      const activeInput = document.getElementById('admin-modal-store-input');
+      const popover = document.getElementById('admin-modal-store-dropdown-popover');
+      if (activeInput && activeInput.contains(target)) return;
+      if (popover && popover.contains(target)) return;
+      setIsStoreSearchOpen(false);
+      setStoreDropdownPosition(null);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsStoreSearchOpen(false);
+        setStoreDropdownPosition(null);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('touchstart', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isStoreSearchOpen]);
+
+  const filteredModalStores = useMemo(() => {
+    const q = (storeSearchQuery || '').trim().toLowerCase();
+    const isAllStoresLabel = q === 'ทุกร้านค้า (แสดงผลทุกร้าน)' || q === 'ทุกร้านค้า';
+    if (!q || isAllStoresLabel) return staffStores;
+    return staffStores.filter(
+      (st) =>
+        st.name.toLowerCase().includes(q) ||
+        st.username.toLowerCase().includes(q) ||
+        String(st.id).includes(q)
+    );
+  }, [staffStores, storeSearchQuery]);
+
   // Available ingredients for Add/Edit Modal (filtered by target store if selected)
   const modalAvailableIngredients = useMemo(() => {
     const targetStoreId = formData.storeId ? Number(formData.storeId) : null;
@@ -800,6 +875,7 @@ export default function ProductsPage() {
   const openAddModal = () => {
     setEditingProduct(null);
     setImagePreviewUrl(null);
+    const initialStoreId = selectedStore !== 'ALL' && selectedStore !== 'CENTRAL' ? selectedStore : '';
     setFormData({
       code: `PRD-${Math.floor(100 + Math.random() * 900)}`,
       name: '',
@@ -810,8 +886,13 @@ export default function ProductsPage() {
       minStock: '10',
       image: '',
       status: 'ACTIVE',
-      storeId: selectedStore !== 'ALL' && selectedStore !== 'CENTRAL' ? selectedStore : '',
+      storeId: initialStoreId,
     });
+    const initialStore = staffStores.find((s) => String(s.id) === String(initialStoreId));
+    setStoreSearchQuery(initialStore ? `${initialStore.name} (@${initialStore.username})` : 'ทุกร้านค้า (แสดงผลทุกร้าน)');
+    setIsStoreSearchOpen(false);
+    setStoreDropdownPosition(null);
+
     // กำหนดแถวสูตรวัตถุดิบเริ่มต้น 1 แถว เพื่อให้ระบุสูตรได้ทันที
     setModalRecipeItems([
       {
@@ -843,6 +924,11 @@ export default function ProductsPage() {
       status: p.status,
       storeId: p.storeId ? String(p.storeId) : '',
     });
+    const editStore = staffStores.find((s) => String(s.id) === String(p.storeId || '')) || p.store;
+    setStoreSearchQuery(editStore ? `${editStore.name} (@${editStore.username})` : 'ทุกร้านค้า (แสดงผลทุกร้าน)');
+    setIsStoreSearchOpen(false);
+    setStoreDropdownPosition(null);
+
     if (p.recipe?.items && p.recipe.items.length > 0) {
       setModalRecipeItems(
         p.recipe.items.map((it: any) => ({
@@ -1557,23 +1643,87 @@ export default function ProductsPage() {
                     </div>
                   </div>
 
-                  {/* Store Owner (Admin specific field) */}
+                  {/* Store Owner (Searchable & Typeable Combobox) */}
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      ร้านค้าเจ้าของเมนู
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center justify-between">
+                      <span className="flex items-center gap-1">
+                        <Store className="w-3 h-3 text-emerald-600" />
+                        <span>ร้านค้าเจ้าของเมนู</span>
+                      </span>
+                      {formData.storeId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormData({ ...formData, storeId: '' });
+                            setStoreSearchQuery('ทุกร้านค้า (แสดงผลทุกร้าน)');
+                            setIsStoreSearchOpen(false);
+                            setStoreDropdownPosition(null);
+                          }}
+                          className="text-[10px] text-slate-400 hover:text-emerald-700 font-semibold cursor-pointer"
+                        >
+                          ตั้งเป็นส่วนกลาง
+                        </button>
+                      )}
                     </label>
-                    <select
-                      value={String(formData.storeId || '')}
-                      onChange={(e) => setFormData({ ...formData, storeId: e.target.value })}
-                      className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white cursor-pointer font-medium"
-                    >
-                      <option value="">ทุกร้านค้า (แสดงผลทุกร้าน)</option>
-                      {staffStores.map((st) => (
-                        <option key={st.id} value={st.id}>
-                          🏪 {st.name} (@{st.username})
-                        </option>
-                      ))}
-                    </select>
+
+                    <div className="relative">
+                      <div className="relative flex items-center">
+                        <input
+                          id="admin-modal-store-input"
+                          type="text"
+                          value={storeSearchQuery}
+                          onFocus={(e) => {
+                            e.target.select();
+                            openStoreSearch(e.currentTarget);
+                          }}
+                          onClick={(e) => {
+                            openStoreSearch(e.currentTarget);
+                          }}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setStoreSearchQuery(val);
+                            openStoreSearch(e.currentTarget);
+                            if (!val.trim()) {
+                              setFormData({ ...formData, storeId: '' });
+                            }
+                          }}
+                          placeholder="พิมพ์ค้นหาชื่อร้านค้า หรือ username..."
+                          className="w-full pl-2.5 pr-8 py-1.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 font-medium bg-white"
+                        />
+                        <div className="absolute right-1.5 flex items-center gap-0.5">
+                          {formData.storeId ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFormData({ ...formData, storeId: '' });
+                                setStoreSearchQuery('ทุกร้านค้า (แสดงผลทุกร้าน)');
+                                setIsStoreSearchOpen(false);
+                                setStoreDropdownPosition(null);
+                              }}
+                              className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                              title="ล้างการเลือก (ให้เป็นทุกร้านค้า)"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                if (isStoreSearchOpen) {
+                                  setIsStoreSearchOpen(false);
+                                  setStoreDropdownPosition(null);
+                                } else {
+                                  openStoreSearch();
+                                }
+                              }}
+                              className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                            >
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
                   </div>
 
                   {/* Name */}
@@ -1969,6 +2119,111 @@ export default function ProductsPage() {
                 </>
               );
             })()}
+
+            {/* Floating Fixed Store Dropdown Popover */}
+            {isStoreSearchOpen && storeDropdownPosition && (
+              <>
+                <div
+                  className="fixed inset-0 z-[99998]"
+                  onClick={() => {
+                    setIsStoreSearchOpen(false);
+                    setStoreDropdownPosition(null);
+                  }}
+                />
+                <div
+                  id="admin-modal-store-dropdown-popover"
+                  style={{
+                    position: 'fixed',
+                    top: storeDropdownPosition.top,
+                    left: storeDropdownPosition.left,
+                    width: storeDropdownPosition.width,
+                    zIndex: 99999,
+                  }}
+                  className="bg-white rounded-2xl shadow-2xl border border-slate-300 overflow-hidden flex flex-col ring-4 ring-black/15 animate-in fade-in duration-100 max-w-[92vw]"
+                >
+                  <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-xs font-bold text-slate-700 shrink-0">
+                    <span className="flex items-center gap-1.5">
+                      <Store className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>เลือกร้านค้าเจ้าของเมนู ({filteredModalStores.length + 1} ตัวเลือก)</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsStoreSearchOpen(false);
+                        setStoreDropdownPosition(null);
+                      }}
+                      className="p-1 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-200/60 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+                    {/* Option: Central / All Stores */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormData({ ...formData, storeId: '' });
+                        setStoreSearchQuery('ทุกร้านค้า (แสดงผลทุกร้าน)');
+                        setIsStoreSearchOpen(false);
+                        setStoreDropdownPosition(null);
+                      }}
+                      className={`w-full px-3.5 py-2.5 text-left transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+                        !formData.storeId ? 'bg-emerald-50/80 font-bold text-emerald-900' : 'hover:bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-base">🌐</span>
+                        <div>
+                          <div className="text-xs font-bold">ทุกร้านค้า (แสดงผลทุกร้าน)</div>
+                          <div className="text-[10px] text-slate-400">เมนูส่วนกลาง สามารถขายได้ในทุกสาขา</div>
+                        </div>
+                      </div>
+                      {!formData.storeId && (
+                        <span className="text-emerald-600 font-bold text-xs">✓ เลือกอยู่</span>
+                      )}
+                    </button>
+
+                    {/* Stores List */}
+                    {filteredModalStores.length === 0 ? (
+                      <div className="p-4 text-center text-xs text-slate-400">
+                        ไม่พบร้านค้าที่ตรงกับ &ldquo;{storeSearchQuery}&rdquo;
+                      </div>
+                    ) : (
+                      filteredModalStores.map((st) => {
+                        const isSelected = String(formData.storeId) === String(st.id);
+                        return (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() => {
+                              setFormData({ ...formData, storeId: String(st.id) });
+                              setStoreSearchQuery(`${st.name} (@${st.username})`);
+                              setIsStoreSearchOpen(false);
+                              setStoreDropdownPosition(null);
+                            }}
+                            className={`w-full px-3.5 py-2.5 text-left transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+                              isSelected ? 'bg-emerald-50/80 font-bold text-emerald-900' : 'hover:bg-slate-50 text-slate-700'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <span className="text-base">🏪</span>
+                              <div>
+                                <div className="text-xs font-bold text-slate-800">{st.name}</div>
+                                <div className="text-[10px] text-slate-400 font-mono">@{st.username}</div>
+                              </div>
+                            </div>
+                            {isSelected && (
+                              <span className="text-emerald-600 font-bold text-xs">✓ เลือกอยู่</span>
+                            )}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
