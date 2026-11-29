@@ -215,23 +215,46 @@ export default function ProductsPage() {
     dropUp: boolean;
   } | null>(null);
 
-  // Available ingredients for Add/Edit Modal (filtered by target store if selected)
+  // Available ingredients for Add/Edit Modal (clean & deduplicated so each ingredient name appears only ONCE)
   const modalAvailableIngredients = useMemo(() => {
     const targetStoreId = formData.storeId ? Number(formData.storeId) : null;
     const storeBalances = targetStoreId && ingredientsData?.storeBalances ? (ingredientsData.storeBalances[targetStoreId] || []) : [];
     const storeBalanceMap = new Map<number, number>(storeBalances.map((b: any) => [Number(b.ingredientId), Number(b.expectedStock || 0)]));
 
-    let filtered = allIngredients;
+    let source = allIngredients;
     if (targetStoreId) {
       const storeSpecific = allIngredients.filter(
         (ing: any) => !ing.storeId || Number(ing.storeId) === targetStoreId
       );
       if (storeSpecific.length > 0) {
-        filtered = storeSpecific;
+        source = storeSpecific;
       }
     }
 
-    return filtered.map((ing: any) => {
+    // Deduplicate by clean ingredient name (e.g. "น้ำสตรอว์เบอร์รีเข้มข้น (Strawberry Juice)" -> normalized name)
+    const normalizeName = (str: string) => {
+      return (str || '')
+        .replace(/\s*\([^)]*\)/g, '')
+        .replace(/\s*\[[^\]]*\]/g, '')
+        .trim()
+        .toLowerCase();
+    };
+
+    const seenMap = new Map<string, any>();
+
+    // Priority 1: items from main store (ID 19 "คอฟฟี่-เจเจ มอลล์(จตุจักร)") or targetStoreId
+    source.forEach((ing: any) => {
+      const key = normalizeName(ing.name) || (ing.name || '').trim().toLowerCase();
+      if (!key) return;
+      const isPreferred = (targetStoreId && Number(ing.storeId) === targetStoreId) || Number(ing.storeId) === 19;
+      if (!seenMap.has(key) || isPreferred) {
+        seenMap.set(key, ing);
+      }
+    });
+
+    const uniqueList = Array.from(seenMap.values());
+
+    return uniqueList.map((ing: any) => {
       const ingId = Number(ing.id);
       const expectedStock = targetStoreId && storeBalanceMap.has(ingId)
         ? (storeBalanceMap.get(ingId) ?? 0)
@@ -1727,7 +1750,7 @@ export default function ProductsPage() {
                           <thead>
                             <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold text-[11px]">
                               <th className="py-2 px-2 text-center w-8">#</th>
-                              <th className="py-2 px-2.5">เลือกวัตถุดิบ (คงเหลือในสต็อก)</th>
+                              <th className="py-2 px-2.5">เลือกวัตถุดิบ</th>
                               <th className="py-2 px-2 w-24 text-center">ปริมาณ</th>
                               <th className="py-2 px-1.5 w-16 text-center">หน่วย</th>
                               <th className="py-2 px-2.5 w-24 text-right">ต้นทุน (฿)</th>
@@ -1789,27 +1812,11 @@ export default function ProductsPage() {
                                       {/* Live badges under selected ingredient */}
                                       {selectedIng && (
                                         <div className="flex flex-wrap items-center gap-1 mt-1 text-[10px]">
-                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700">
-                                            <span className="text-slate-500">สต็อก:</span>
-                                            <span className="font-mono font-bold">{availStock.toLocaleString()} {selectedIng.unit}</span>
+                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold">
+                                            <span>✓ {selectedIng.name}</span>
                                           </span>
-
-                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200">
-                                            <span>ใช้:</span>
-                                            <span className="font-mono font-bold">{usedQty > 0 ? `-${usedQty.toLocaleString()}` : '0'}</span>
-                                          </span>
-
-                                          <span
-                                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border font-medium ${
-                                              newStock < 0
-                                                ? 'bg-red-50 border-red-300 text-red-700 font-bold'
-                                                : 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                                            }`}
-                                          >
-                                            <span>{newStock < 0 ? 'ขาด:' : 'เหลือใหม่:'}</span>
-                                            <span className="font-mono font-bold">
-                                              {newStock < 0 ? Math.abs(newStock).toLocaleString() : newStock.toLocaleString()} {selectedIng.unit}
-                                            </span>
+                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-500 font-mono">
+                                            <span>รหัส: {selectedIng.code}</span>
                                           </span>
                                         </div>
                                       )}
@@ -1963,7 +1970,7 @@ export default function ProductsPage() {
                             }}
                             className="w-full px-3.5 py-2.5 text-left hover:bg-emerald-50/70 transition-colors flex items-center justify-between gap-2 group cursor-pointer"
                           >
-                            <div>
+                            <div className="min-w-0 flex-1">
                               <div className="font-bold text-slate-800 text-xs group-hover:text-emerald-800 flex items-center gap-1.5">
                                 <span>{ing.name}</span>
                                 {ing.category && (
@@ -1973,18 +1980,12 @@ export default function ProductsPage() {
                                 )}
                               </div>
                               <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-                                รหัส: {ing.code} | ต้นทุน ฿{Number(ing.costPerUnit || 0).toFixed(2)}/{ing.unit}
+                                หน่วยนับ: {ing.unit} | รหัส: {ing.code}
                               </div>
                             </div>
                             <div className="text-right shrink-0">
-                              <span
-                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-block ${
-                                  ing.expectedStock > 0
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-red-100 text-red-700'
-                                }`}
-                              >
-                                คงเหลือ {ing.expectedStock.toLocaleString()} {ing.unit}
+                              <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded-xl">
+                                + เลือก
                               </span>
                             </div>
                           </button>
