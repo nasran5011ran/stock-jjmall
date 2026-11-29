@@ -358,8 +358,12 @@ function showInsufficientStockAlert(options: {
 export default function SalesPage() {
   const { user } = useAuth();
 
-  // Instant SWR Cache for POS: Instant products catalog
-  const { data: swrData, isLoading, mutate } = useSWR('/api/products');
+  // Instant SWR Cache for POS: Instant products catalog with auto-refresh
+  const swrUrl = user ? `/api/products?storeId=${user.role === 'STAFF' ? user.id : 19}` : '/api/products';
+  const { data: swrData, isLoading, mutate } = useSWR(swrUrl, {
+    revalidateOnFocus: true,
+    refreshInterval: 5000,
+  });
   const products: ProductItem[] = useMemo(() => {
     if (!swrData?.success || !Array.isArray(swrData.products)) return [];
     return swrData.products

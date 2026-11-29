@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/auth';
-import { calculateStoreReconciliation } from '@/lib/store-stock';
+import { calculateStoreReconciliation, findMatchingStoreIngredient } from '@/lib/store-stock';
 
 // GET /api/sales - List recent sales
 export async function GET(req: NextRequest) {
@@ -157,6 +157,10 @@ export async function POST(req: NextRequest) {
     let totalItems = 0;
     const saleItemsData: Array<{ productId: number; quantity: number; unitPrice: number; subtotal: number }> = [];
 
+    // Verify In-Store Stock Availability for Staff Store (or master store 19 for admin)
+    const sellerStoreId = session.role === 'STAFF' ? session.id : 19;
+    const storeBalances = await calculateStoreReconciliation(sellerStoreId);
+
     // Map ingredientId -> required total quantity from recipes
     const requiredIngredientsMap = new Map<
       number,
@@ -165,7 +169,7 @@ export async function POST(req: NextRequest) {
         code: string;
         name: string;
         unit: string;
-        currentStock: number;
+        inStore: number;
         requiredQty: number;
       }
     >();
@@ -202,30 +206,34 @@ export async function POST(req: NextRequest) {
         subtotal,
       });
 
-      // Calculate BOM ingredients needed
+      // Calculate BOM ingredients needed (matched to the seller store's actual ingredient record)
       if (prod.recipe && prod.recipe.items) {
         for (const recipeItem of prod.recipe.items) {
           const ing = recipeItem.ingredient;
           const needed = Number(recipeItem.quantity) * qty;
 
-          const existing = requiredIngredientsMap.get(ing.id) || {
-            ingredientId: ing.id,
-            code: ing.code,
-            name: ing.name,
-            unit: recipeItem.unit || ing.unit,
-            currentStock: Number(ing.currentStock),
+          // Match recipe ingredient to the store's corresponding ingredient (by ID, exact name, or clean name)
+          const matched = findMatchingStoreIngredient(storeBalances, ing);
+          const effectiveId = matched ? matched.ingredientId : ing.id;
+          const effectiveName = matched ? matched.name : ing.name;
+          const effectiveCode = matched ? matched.code : ing.code;
+          const effectiveUnit = matched ? matched.unit : (recipeItem.unit || ing.unit);
+          const effectiveInStore = matched ? Number(matched.expectedStock || 0) : 0;
+
+          const existing = requiredIngredientsMap.get(effectiveId) || {
+            ingredientId: effectiveId,
+            code: effectiveCode,
+            name: effectiveName,
+            unit: effectiveUnit,
+            inStore: effectiveInStore,
             requiredQty: 0,
           };
 
           existing.requiredQty += needed;
-          requiredIngredientsMap.set(ing.id, existing);
+          requiredIngredientsMap.set(effectiveId, existing);
         }
       }
     }
-
-    // 2.5 Verify In-Store Stock Availability for Staff Store
-    const storeBalances = await calculateStoreReconciliation(session.id);
-    const storeStockMap = new Map(storeBalances.map((b) => [b.ingredientId, b.expectedStock]));
 
     const missingIngredients: Array<{
       name: string;
@@ -236,7 +244,7 @@ export async function POST(req: NextRequest) {
     }> = [];
 
     for (const [_, reqIng] of requiredIngredientsMap.entries()) {
-      const inStore = storeStockMap.get(reqIng.ingredientId) ?? 0;
+      const inStore = reqIng.inStore;
       if (inStore < reqIng.requiredQty) {
         const inStoreClean = Number(inStore.toFixed(2));
         const requiredClean = Number(reqIng.requiredQty.toFixed(2));
@@ -336,7 +344,7 @@ export async function POST(req: NextRequest) {
             balanceAfter: newStock,
             refType: 'SALE',
             refId: saleNumber,
-            note: `ตัดวัตถุดิบจากการขายบิล ${saleNumber} (ร้าน: ${session.name}) [STORE_ID:${session.id}]`,
+            note: `ตัดวัตถุดิบจากการขายบิล ${saleNumber} (ร้าน: ${session.name}) [STORE_ID:${sellerStoreId}]`,
             createdById: session.id,
           },
         });

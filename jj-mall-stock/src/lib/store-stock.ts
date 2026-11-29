@@ -177,3 +177,49 @@ export async function calculateStoreReconciliation(storeId: number): Promise<Sto
     };
   });
 }
+
+// Helper: Resolve a recipe ingredient to the store's corresponding ingredient record
+export function findMatchingStoreIngredient(
+  storeBalances: StoreIngredientBalance[],
+  recipeIng: { id: number; name: string; code?: string }
+): StoreIngredientBalance | null {
+  if (!storeBalances || storeBalances.length === 0) return null;
+
+  // 1. Direct ID match
+  const byId = storeBalances.find((b) => b.ingredientId === Number(recipeIng.id));
+  if (byId) return byId;
+
+  const targetName = (recipeIng.name || '').trim().toLowerCase();
+  if (!targetName) return null;
+
+  // 2. Exact Name match (case-insensitive, trimmed)
+  const byExactName = storeBalances.find(
+    (b) => (b.name || '').trim().toLowerCase() === targetName
+  );
+  if (byExactName) return byExactName;
+
+  // 3. Normalized Name match (stripping parentheses, brackets, and extra spaces)
+  const normalize = (s: string) =>
+    (s || '')
+      .replace(/\s*\([^)]*\)/g, '')
+      .replace(/\s*\[[^\]]*\]/g, '')
+      .trim()
+      .toLowerCase();
+
+  const targetNorm = normalize(recipeIng.name);
+  if (targetNorm) {
+    const byNorm = storeBalances.find((b) => normalize(b.name) === targetNorm);
+    if (byNorm) return byNorm;
+  }
+
+  // 4. Code match if code exists
+  if (recipeIng.code) {
+    const targetCode = recipeIng.code.trim().toUpperCase();
+    const byCode = storeBalances.find(
+      (b) => (b.code || '').trim().toUpperCase() === targetCode
+    );
+    if (byCode) return byCode;
+  }
+
+  return null;
+}

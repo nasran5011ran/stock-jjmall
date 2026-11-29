@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/auth';
-import { calculateStoreReconciliation } from '@/lib/store-stock';
+import { calculateStoreReconciliation, findMatchingStoreIngredient } from '@/lib/store-stock';
 
 // GET /api/products - List products with optional search and filter
 export async function GET(req: NextRequest) {
@@ -173,13 +173,23 @@ export async function GET(req: NextRequest) {
         recipe: {
           ...p.recipe,
           items: p.recipe.items.map((item) => {
-            const inStore = storeStockMap
-              ? (storeStockMap.get(item.ingredient.id) ?? 0)
-              : Number(item.ingredient.currentStock);
+            const matched = targetStoreId && storeBalancesList.length > 0
+              ? findMatchingStoreIngredient(storeBalancesList, item.ingredient)
+              : null;
+
+            const inStore = matched
+              ? Number(matched.expectedStock || 0)
+              : (targetStoreId
+                  ? (storeStockMap?.get(item.ingredient.id) ?? 0)
+                  : Number(item.ingredient.currentStock));
+
             return {
               ...item,
               ingredient: {
                 ...item.ingredient,
+                id: matched ? matched.ingredientId : item.ingredient.id,
+                code: matched ? matched.code : item.ingredient.code,
+                unit: matched ? matched.unit : item.ingredient.unit,
                 storeStock: inStore,
                 currentStock: inStore,
               },
