@@ -278,8 +278,8 @@ export async function POST(req: NextRequest) {
       ? recipeItems.filter((i: any) => Number(i.ingredientId) > 0 && Number(i.quantity) > 0)
       : [];
 
-    // สำหรับพนักงานร้านค้า (Staff): ต้องกำหนดสูตรวัตถุดิบอย่างน้อย 1 รายการก่อนบันทึกเมนู
-    if (session.role === 'STAFF' && validRecipeItems.length === 0) {
+    // บังคับ: ต้องกำหนดสูตรวัตถุดิบอย่างน้อย 1 รายการก่อนบันทึกเมนู เพื่อให้ระบบตัดสต็อกเมื่อขายได้
+    if (validRecipeItems.length === 0) {
       return NextResponse.json(
         { success: false, message: 'ต้องเพิ่มสูตรวัตถุดิบอย่างน้อย 1 รายการก่อนบันทึกเมนู เพื่อให้ระบบตัดสต็อกเมื่อขายได้' },
         { status: 400 }

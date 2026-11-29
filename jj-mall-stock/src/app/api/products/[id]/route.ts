@@ -162,11 +162,19 @@ export async function PUT(
       updateData.storeId = storeId ? Number(storeId) : null;
     }
 
-    // Handle recipe (BOM) creation/update/deletion
+    // Handle recipe (BOM) creation/update
     if (recipeItems !== undefined && Array.isArray(recipeItems)) {
       const validRecipeItems = recipeItems.filter(
         (i: any) => Number(i.ingredientId) > 0 && Number(i.quantity) > 0
       );
+
+      // บังคับ: ต้องกำหนดสูตรวัตถุดิบอย่างน้อย 1 รายการก่อนบันทึกเมนู
+      if (validRecipeItems.length === 0) {
+        return NextResponse.json(
+          { success: false, message: 'ต้องเพิ่มสูตรวัตถุดิบอย่างน้อย 1 รายการก่อนบันทึกเมนู เพื่อให้ระบบตัดสต็อกเมื่อขายได้' },
+          { status: 400 }
+        );
+      }
 
       if (validRecipeItems.length > 0) {
         const ingIds = validRecipeItems.map((i: any) => Number(i.ingredientId));

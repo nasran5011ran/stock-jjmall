@@ -183,6 +183,183 @@ export default function ProductsPage() {
     };
   }, [modalOpen, recipeModalProduct, editRecipeProduct]);
 
+  // Form Fields for Add / Edit Modal
+  const [formData, setFormData] = useState({
+    code: '',
+    name: '',
+    category: '',
+    unit: '',
+    price: '',
+    cost: '',
+    minStock: '10',
+    image: '',
+    status: 'ACTIVE',
+    storeId: '',
+  });
+
+  // Modal Recipe (BOM) State for Add/Edit Product Modal
+  const [modalRecipeItems, setModalRecipeItems] = useState<
+    Array<{
+      ingredientId: string;
+      quantity: string;
+      unit: string;
+      customName?: string;
+    }>
+  >([]);
+  const [modalRecipeDescription, setModalRecipeDescription] = useState('');
+  const [modalActiveRecipeSearchIdx, setModalActiveRecipeSearchIdx] = useState<number | null>(null);
+  const [modalDropdownPosition, setModalDropdownPosition] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    dropUp: boolean;
+  } | null>(null);
+
+  // Available ingredients for Add/Edit Modal (filtered by target store if selected)
+  const modalAvailableIngredients = useMemo(() => {
+    const targetStoreId = formData.storeId ? Number(formData.storeId) : null;
+    const storeBalances = targetStoreId && ingredientsData?.storeBalances ? (ingredientsData.storeBalances[targetStoreId] || []) : [];
+    const storeBalanceMap = new Map<number, number>(storeBalances.map((b: any) => [Number(b.ingredientId), Number(b.expectedStock || 0)]));
+
+    let filtered = allIngredients;
+    if (targetStoreId) {
+      const storeSpecific = allIngredients.filter(
+        (ing: any) => !ing.storeId || Number(ing.storeId) === targetStoreId
+      );
+      if (storeSpecific.length > 0) {
+        filtered = storeSpecific;
+      }
+    }
+
+    return filtered.map((ing: any) => {
+      const ingId = Number(ing.id);
+      const expectedStock = targetStoreId && storeBalanceMap.has(ingId)
+        ? (storeBalanceMap.get(ingId) ?? 0)
+        : Number(ing.currentStock || 0);
+
+      return {
+        ingredientId: ingId,
+        code: ing.code || '',
+        name: ing.name || '',
+        category: ing.category || null,
+        unit: ing.unit || '',
+        costPerUnit: Number(ing.costPerUnit || 0),
+        expectedStock,
+      };
+    });
+  }, [allIngredients, formData.storeId, ingredientsData]);
+
+  // Preview total BOM cost per 1 unit inside Add/Edit Modal
+  const previewModalRecipeCost = useMemo(() => {
+    return modalRecipeItems.reduce((acc, row) => {
+      const ing = modalAvailableIngredients.find((i) => i.ingredientId === Number(row.ingredientId));
+      if (!ing) return acc;
+      const qty = parseFloat(row.quantity) || 0;
+      return acc + qty * (Number(ing.costPerUnit) || 0);
+    }, 0);
+  }, [modalRecipeItems, modalAvailableIngredients]);
+
+  const addModalRecipeRow = () => {
+    setModalRecipeItems((prev) => [
+      ...prev,
+      {
+        ingredientId: '',
+        quantity: '1',
+        unit: 'หน่วย',
+        customName: '',
+      },
+    ]);
+  };
+
+  const removeModalRecipeRow = async (idx: number) => {
+    const item = modalRecipeItems[idx];
+    const ing = modalAvailableIngredients.find((i) => i.ingredientId === Number(item?.ingredientId));
+    const ingName = item?.customName || ing?.name || `วัตถุดิบรายการที่ ${idx + 1}`;
+
+    const isConfirmed = await confirmDeleteAlert({
+      title: 'ลบวัตถุดิบออกจากสูตรหรือไม่?',
+      text: `คุณต้องการลบ "${ingName}" ออกจากสูตรสินค้านี้ใช่หรือไม่?`,
+      confirmButtonText: 'ลบวัตถุดิบ',
+      cancelButtonText: 'ยกเลิก',
+    });
+
+    if (!isConfirmed) return;
+
+    setModalRecipeItems((prev) => prev.filter((_, i) => i !== idx));
+    if (modalActiveRecipeSearchIdx === idx) {
+      setModalActiveRecipeSearchIdx(null);
+      setModalDropdownPosition(null);
+    }
+  };
+
+  const updateModalRecipeRow = (idx: number, field: 'ingredientId' | 'quantity' | 'unit' | 'customName', value: any) => {
+    setModalRecipeItems((prev) => {
+      const copy = [...prev];
+      copy[idx] = { ...copy[idx], [field]: value };
+      if (field === 'ingredientId') {
+        const found = modalAvailableIngredients.find((i) => i.ingredientId === Number(value));
+        if (found) {
+          copy[idx].unit = found.unit;
+          copy[idx].customName = found.name;
+        }
+      }
+      return copy;
+    });
+  };
+
+  const openModalSearchForIdx = (idx: number, el?: HTMLElement | null) => {
+    const target = el || (typeof document !== 'undefined' ? document.getElementById('admin-modal-recipe-ing-input-' + idx) : null);
+    if (target) {
+      const rect = target.getBoundingClientRect();
+      const popoverHeight = 280;
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const dropUp = spaceBelow < popoverHeight && rect.top > popoverHeight;
+
+      const targetTop = dropUp ? Math.max(10, rect.top - popoverHeight - 6) : rect.bottom + 6;
+      const targetWidth = Math.max(380, Math.min(460, rect.width * 1.5));
+      const targetLeft = Math.max(12, Math.min(rect.left, window.innerWidth - targetWidth - 16));
+
+      setModalDropdownPosition({
+        top: targetTop,
+        left: targetLeft,
+        width: targetWidth,
+        dropUp,
+      });
+    }
+    setModalActiveRecipeSearchIdx(idx);
+  };
+
+  // Close modal recipe dropdown on outside click or Escape
+  useEffect(() => {
+    if (modalActiveRecipeSearchIdx === null) return;
+    const handleClickOutside = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      const activeInput = document.getElementById('admin-modal-recipe-ing-input-' + modalActiveRecipeSearchIdx);
+      const popover = document.getElementById('admin-modal-recipe-dropdown-popover');
+      if (activeInput && activeInput.contains(target)) return;
+      if (popover && popover.contains(target)) return;
+      setModalActiveRecipeSearchIdx(null);
+      setModalDropdownPosition(null);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setModalActiveRecipeSearchIdx(null);
+        setModalDropdownPosition(null);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('touchstart', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [modalActiveRecipeSearchIdx]);
+
   const currentRecipeStore = useMemo(() => {
     const storeId = editRecipeProduct?.storeId || editRecipeProduct?.store?.id || recipeStoreId;
     if (!storeId) return null;
@@ -482,20 +659,6 @@ export default function ProductsPage() {
     }
   };
 
-  // Form Fields
-  const [formData, setFormData] = useState({
-    code: '',
-    name: '',
-    category: '',
-    unit: '',
-    price: '',
-    cost: '',
-    minStock: '10',
-    image: '',
-    status: 'ACTIVE',
-    storeId: '',
-  });
-
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3000);
@@ -640,8 +803,8 @@ export default function ProductsPage() {
     setFormData({
       code: `PRD-${Math.floor(100 + Math.random() * 900)}`,
       name: '',
-      category: '',
-      unit: '',
+      category: 'เครื่องดื่มเย็น',
+      unit: 'แก้ว',
       price: '',
       cost: '',
       minStock: '10',
@@ -649,6 +812,18 @@ export default function ProductsPage() {
       status: 'ACTIVE',
       storeId: selectedStore !== 'ALL' && selectedStore !== 'CENTRAL' ? selectedStore : '',
     });
+    // กำหนดแถวสูตรวัตถุดิบเริ่มต้น 1 แถว เพื่อให้ระบุสูตรได้ทันที
+    setModalRecipeItems([
+      {
+        ingredientId: '',
+        quantity: '1',
+        unit: 'หน่วย',
+        customName: '',
+      },
+    ]);
+    setModalRecipeDescription('');
+    setModalActiveRecipeSearchIdx(null);
+    setModalDropdownPosition(null);
     setFormError(null);
     setModalOpen(true);
   };
@@ -659,15 +834,38 @@ export default function ProductsPage() {
     setFormData({
       code: p.code,
       name: p.name,
-      category: p.category || '',
-      unit: p.unit || '',
+      category: p.category || 'เครื่องดื่มเย็น',
+      unit: p.unit || 'แก้ว',
       price: p.price.toString(),
       cost: p.cost ? p.cost.toString() : '',
-      minStock: p.minStock.toString(),
+      minStock: p.minStock ? p.minStock.toString() : '10',
       image: p.image && p.image !== 'null' ? p.image : '',
       status: p.status,
       storeId: p.storeId ? String(p.storeId) : '',
     });
+    if (p.recipe?.items && p.recipe.items.length > 0) {
+      setModalRecipeItems(
+        p.recipe.items.map((it: any) => ({
+          ingredientId: String(it.ingredientId || it.ingredient?.id || ''),
+          quantity: String(it.quantity),
+          unit: it.unit || it.ingredient?.unit || 'หน่วย',
+          customName: it.ingredient?.name || '',
+        }))
+      );
+      setModalRecipeDescription(p.recipe.description || '');
+    } else {
+      setModalRecipeItems([
+        {
+          ingredientId: '',
+          quantity: '1',
+          unit: 'หน่วย',
+          customName: '',
+        },
+      ]);
+      setModalRecipeDescription('');
+    }
+    setModalActiveRecipeSearchIdx(null);
+    setModalDropdownPosition(null);
     setFormError(null);
     setModalOpen(true);
   };
@@ -681,6 +879,15 @@ export default function ProductsPage() {
     const trimmedName = formData.name.trim();
     const trimmedCode = formData.code.trim().toUpperCase();
     const targetStoreId = formData.storeId ? String(formData.storeId) : '';
+
+    if (!trimmedName) {
+      setFormError('กรุณากรอกชื่อสินค้า/ชื่อเมนู');
+      return;
+    }
+    if (formData.price === '' || isNaN(Number(formData.price)) || Number(formData.price) < 0) {
+      setFormError('กรุณากรอกราคาขายให้ถูกต้อง (ตั้งแต่ 0 ขึ้นไป)');
+      return;
+    }
 
     // Check duplicate code
     const duplicateCode = products.find(
@@ -703,16 +910,55 @@ export default function ProductsPage() {
       return;
     }
 
+    // ตรวจสอบสูตรวัตถุดิบ (ต้องมีอย่างน้อย 1 รายการก่อนบันทึก)
+    const validRecipeItems = modalRecipeItems
+      .filter((it) => it.ingredientId && parseFloat(it.quantity) > 0)
+      .map((it) => ({
+        ingredientId: Number(it.ingredientId),
+        quantity: parseFloat(it.quantity),
+        unit: it.unit,
+      }));
+
+    if (modalRecipeItems.length === 0 || validRecipeItems.length === 0) {
+      const msg = 'ต้องเพิ่มสูตรวัตถุดิบอย่างน้อย 1 รายการก่อนบันทึกเมนู เพื่อให้ระบบสามารถตัดสต็อกเมื่อขายได้';
+      setFormError(`⚠️ ${msg}`);
+      await showErrorAlert('ต้องเพิ่มสูตรก่อนบันทึก', msg);
+      return;
+    }
+
+    const hasEmptyIngredient = modalRecipeItems.some((it) => !it.ingredientId);
+    if (hasEmptyIngredient) {
+      const msg = 'กรุณาเลือกวัตถุดิบให้ครบทุกแถวในสูตร หรือกดลบแถวที่ไม่ได้ใช้ออก';
+      setFormError(`⚠️ ${msg}`);
+      await showErrorAlert('สูตรวัตถุดิบไม่ครบถ้วน', msg);
+      return;
+    }
+
+    const hasInvalidQuantity = modalRecipeItems.some((it) => !it.quantity || parseFloat(it.quantity) <= 0);
+    if (hasInvalidQuantity) {
+      const msg = 'กรุณาระบุปริมาณวัตถุดิบในสูตรให้มากกว่า 0 ทุกรายการ';
+      setFormError(`⚠️ ${msg}`);
+      await showErrorAlert('ปริมาณวัตถุดิบไม่ถูกต้อง', msg);
+      return;
+    }
+
     setSubmitting(true);
 
     try {
       const url = isEditing ? `/api/products/${editingProduct!.id}` : '/api/products';
       const method = isEditing ? 'PUT' : 'POST';
 
+      const payload = {
+        ...formData,
+        cost: previewModalRecipeCost > 0 ? previewModalRecipeCost.toFixed(2) : (formData.cost || '0'),
+        recipeItems: validRecipeItems,
+        recipeDescription: modalRecipeDescription,
+      };
+
       const res = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
+        body: JSON.stringify(payload),
       });
 
       const json = await res.json();
@@ -732,16 +978,22 @@ export default function ProductsPage() {
         setProducts((prev) => [returnedProduct, ...prev]);
       }
 
+      await mutate();
+      globalMutate('/api/recipes');
+      globalMutate('/api/ingredients');
+
       // Close modal immediately and highlight updated row
       setModalOpen(false);
+      setModalActiveRecipeSearchIdx(null);
+      setModalDropdownPosition(null);
       setHighlightId(returnedProduct.id);
       setTimeout(() => setHighlightId(null), 2500);
 
       await showSuccessAlert(
-        isEditing ? 'อัปเดตสินค้าสำเร็จ' : 'เพิ่มสินค้าสำเร็จ',
+        isEditing ? 'อัปเดตสินค้าและสูตรสำเร็จ' : 'เพิ่มสินค้าและสูตรสำเร็จ',
         isEditing
-          ? `อัปเดตข้อมูลสินค้า "${returnedProduct.name}" เรียบร้อยแล้ว`
-          : `เพิ่มสินค้าใหม่ "${returnedProduct.name}" เข้าสู่ระบบเรียบร้อยแล้ว`
+          ? `อัปเดตข้อมูลเมนูและสูตร "${returnedProduct.name}" เรียบร้อยแล้ว`
+          : `เพิ่มสินค้าใหม่พร้อมสูตร "${returnedProduct.name}" เข้าสู่ระบบเรียบร้อยแล้ว`
       );
     } catch (err: any) {
       setFormError(err.message || 'เกิดข้อผิดพลาดในการบันทึก');
@@ -1145,25 +1397,29 @@ export default function ProductsPage() {
           )}
         </div>
 
-      {/* Add / Edit Product Modal */}
+      {/* Add / Edit Product Modal with Integrated BOM Recipe Builder */}
       {modalOpen && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-3xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+          <div id="admin-product-modal-dialog" className="bg-white rounded-3xl max-w-5xl w-full p-5 sm:p-6 shadow-2xl border border-slate-200 animate-in fade-in duration-150 max-h-[94vh] flex flex-col">
             {/* Modal Header */}
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold">
-                  <Package className="w-4 h-4" />
+                <div className="w-9 h-9 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold">
+                  <Package className="w-5 h-5" />
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-slate-800">
-                    {editingProduct ? 'แก้ไขข้อมูลสินค้า' : 'เพิ่มสินค้าใหม่'}
+                    {editingProduct ? 'แก้ไขเมนูและกำหนดสูตร' : 'เพิ่มเมนูและกำหนดสูตรใหม่'}
                   </h3>
-                  <p className="text-[11px] text-slate-400">กรอกข้อมูลและบันทึก เพื่อแสดงผลในตารางทันที</p>
+                  <p className="text-[11px] text-slate-400">บันทึกข้อมูลสินค้าพร้อมสูตรการผลิตเพื่อตัดสต็อกอัตโนมัติเมื่อขายหน้าร้าน POS</p>
                 </div>
               </div>
               <button
-                onClick={() => setModalOpen(false)}
+                onClick={() => {
+                  setModalOpen(false);
+                  setModalActiveRecipeSearchIdx(null);
+                  setModalDropdownPosition(null);
+                }}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -1172,23 +1428,30 @@ export default function ProductsPage() {
 
             {/* Error Message */}
             {formError && (
-              <div className="mt-3 p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+              <div className="mt-3 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2 shrink-0">
                 <AlertCircle className="w-4 h-4 flex-shrink-0 text-red-500" />
                 <span>{formError}</span>
               </div>
             )}
 
             {/* Form */}
-            <form onSubmit={handleSubmit} className="mt-4">
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-                {/* Left Column: Image Upload & Store */}
-                <div className="md:col-span-5 space-y-3">
-                  {/* Image Upload */}
+            <form onSubmit={handleSubmit} className="mt-3.5 flex flex-col flex-1 min-h-0 overflow-hidden">
+              {/* 2 Columns Layout: Left = Product Info (5 cols), Right = BOM Recipe Builder (7 cols) */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1 overflow-y-auto pr-1 pb-1">
+                
+                {/* Left Column: Product Information */}
+                <div className="lg:col-span-5 space-y-3 lg:border-r border-slate-200 lg:pr-5 pb-3 lg:pb-0">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 border-b border-slate-100 pb-1.5">
+                    <Package className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>ข้อมูลเมนูสินค้า</span>
+                  </div>
+
+                  {/* Compact Image Upload Box */}
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center justify-between">
-                      <span className="flex items-center gap-1.5">
-                        <ImageIcon className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>รูปภาพสินค้า / เมนู</span>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center justify-between">
+                      <span className="flex items-center gap-1">
+                        <ImageIcon className="w-3 h-3 text-emerald-600" />
+                        รูปภาพเมนู
                       </span>
                       {(formData.image || imagePreviewUrl) && (
                         <button
@@ -1197,43 +1460,45 @@ export default function ProductsPage() {
                             setFormData({ ...formData, image: '' });
                             setImagePreviewUrl(null);
                           }}
-                          className="text-[10px] text-red-500 hover:underline font-bold cursor-pointer"
+                          className="text-[10px] text-red-500 hover:text-red-700 font-semibold cursor-pointer flex items-center gap-0.5"
                         >
-                          ลบรูปภาพ
+                          <Trash2 className="w-3 h-3" /> ลบรูป
                         </button>
                       )}
                     </label>
 
                     {(imagePreviewUrl || formData.image) ? (
-                      <div className="relative group w-full h-36 rounded-2xl overflow-hidden border-2 border-emerald-500/30 bg-slate-50 flex items-center justify-center">
+                      <div className="relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 group flex items-center justify-center p-2 h-32">
                         <img
                           src={imagePreviewUrl || formData.image}
-                          alt="Product preview"
-                          className="w-full h-full object-contain p-2"
+                          alt="Preview"
+                          className="w-full h-full object-contain rounded-xl"
                         />
                         {uploadingImage && (
-                          <div className="absolute inset-0 bg-slate-900/50 flex flex-col items-center justify-center text-white text-xs font-bold gap-2 backdrop-blur-xs">
-                            <div className="w-6 h-6 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                            <span>กำลังอัปโหลดรูปภาพ...</span>
+                          <div className="absolute inset-0 bg-slate-900/50 flex flex-col items-center justify-center text-white text-[10px] font-bold gap-1 rounded-2xl">
+                            <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                            <span>กำลังอัปโหลด...</span>
                           </div>
                         )}
-                        <label className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2 cursor-pointer text-white text-xs font-bold">
-                          <Upload className="w-4 h-4" />
-                          <span>เปลี่ยนรูปภาพ</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={handleImageUpload}
-                            disabled={uploadingImage}
-                          />
-                        </label>
+                        <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2 rounded-2xl">
+                          <label className="px-3 py-1.5 rounded-xl bg-white text-slate-800 text-[11px] font-bold shadow-md cursor-pointer hover:bg-slate-100 flex items-center gap-1 transition-colors">
+                            <Upload className="w-3 h-3 text-emerald-600" />
+                            <span>{uploadingImage ? 'อัปโหลด...' : 'เปลี่ยนรูป'}</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={handleImageUpload}
+                              disabled={uploadingImage}
+                            />
+                          </label>
+                        </div>
                       </div>
                     ) : (
                       <label
-                        className={`w-full h-36 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center gap-1 transition-all text-center cursor-pointer ${
+                        className={`border-2 border-dashed rounded-2xl p-3 flex flex-col items-center justify-center text-center cursor-pointer transition-colors h-28 ${
                           uploadingImage
-                            ? 'border-emerald-500 bg-emerald-50/50'
+                            ? 'border-emerald-400 bg-emerald-50/50 cursor-wait'
                             : 'border-slate-300 hover:border-emerald-500 hover:bg-emerald-50/20 bg-slate-50/60'
                         }`}
                       >
@@ -1245,34 +1510,62 @@ export default function ProductsPage() {
                           disabled={uploadingImage}
                         />
                         {uploadingImage ? (
-                          <div className="flex flex-col items-center gap-1.5 py-2">
-                            <div className="w-6 h-6 border-3 border-emerald-600 border-t-transparent rounded-full animate-spin" />
-                            <span className="text-[11px] font-bold text-emerald-700">กำลังอัปโหลด...</span>
+                          <div className="flex flex-col items-center gap-1">
+                            <div className="w-5 h-5 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+                            <span className="text-[10px] font-bold text-emerald-700">กำลังอัปโหลด...</span>
                           </div>
                         ) : (
-                          <div className="flex flex-col items-center gap-1.5 p-2">
-                            <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shadow-2xs">
+                          <div className="flex flex-col items-center gap-1">
+                            <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
                               <Upload className="w-4 h-4" />
                             </div>
-                            <div>
-                              <span className="text-xs font-bold text-slate-800">อัปโหลดรูปภาพ</span>
-                              <p className="text-[10px] text-slate-400 mt-0.5">JPG, PNG, WEBP, GIF (สูงสุด 10MB)</p>
-                            </div>
+                            <span className="text-[11px] font-bold text-slate-700">คลิกอัปโหลดรูปภาพ</span>
+                            <span className="text-[9px] text-slate-400">JPG, PNG, WEBP (ไม่เกิน 5MB)</span>
                           </div>
                         )}
                       </label>
                     )}
                   </div>
 
-                  {/* Store Owner */}
+                  {/* Code & Unit */}
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        รหัสสินค้า <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={formData.code}
+                        onChange={(e) => setFormData({ ...formData, code: e.target.value })}
+                        placeholder="PRD-xxx"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 font-mono uppercase focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        หน่วยนับ <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={formData.unit}
+                        onChange={(e) => setFormData({ ...formData, unit: e.target.value })}
+                        placeholder="เช่น แก้ว, ชิ้น"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 font-medium"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Store Owner (Admin specific field) */}
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
                       ร้านค้าเจ้าของเมนู
                     </label>
                     <select
                       value={String(formData.storeId || '')}
                       onChange={(e) => setFormData({ ...formData, storeId: e.target.value })}
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white cursor-pointer font-medium"
+                      className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white cursor-pointer font-medium"
                     >
                       <option value="">ทุกร้านค้า (แสดงผลทุกร้าน)</option>
                       {staffStores.map((st) => (
@@ -1282,78 +1575,38 @@ export default function ProductsPage() {
                       ))}
                     </select>
                   </div>
-                </div>
 
-                {/* Right Column: Fields */}
-                <div className="md:col-span-7 space-y-2.5">
+                  {/* Name */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      ชื่อเมนูเครื่องดื่ม / สินค้า <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={formData.name}
+                      onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                      placeholder="เช่น ชาไทยเย็นพรีเมียม, กาแฟลาเต้"
+                      className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 font-medium"
+                    />
+                  </div>
+
+                  {/* Category & Price */}
                   <div className="grid grid-cols-2 gap-2.5">
-                    {/* Code */}
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
-                        รหัสสินค้า <span className="text-red-500">*</span>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        หมวดหมู่
                       </label>
                       <input
                         type="text"
-                        required
-                        value={formData.code}
-                        onChange={(e) => setFormData({ ...formData, code: e.target.value })}
-                        placeholder="เช่น PRD-MILO01"
-                        className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 font-mono uppercase focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                        value={formData.category}
+                        onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                        placeholder="เครื่องดื่มเย็น"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 font-medium"
                       />
                     </div>
-
-                    {/* Unit */}
-                    <AutocompleteSuggest
-                      label="หน่วยนับ"
-                      required
-                      value={formData.unit}
-                      onChange={(val) => setFormData({ ...formData, unit: val })}
-                      suggestions={existingUnits}
-                      placeholder="เช่น แก้ว, ชิ้น, ขวด"
-                    />
-                  </div>
-
-                  {/* Name */}
-                  <AutocompleteSuggest
-                    label="ชื่อสินค้า"
-                    required
-                    value={formData.name}
-                    onChange={(val) => setFormData({ ...formData, name: val })}
-                    suggestions={existingProductNames}
-                    placeholder="เช่น น้ำไมโลเย็น 22oz"
-                  />
-
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {/* Category */}
-                    <AutocompleteSuggest
-                      label="หมวดหมู่สินค้า"
-                      direction="up"
-                      value={formData.category}
-                      onChange={(val) => setFormData({ ...formData, category: val })}
-                      suggestions={existingCategories}
-                      placeholder="เช่น เครื่องดื่มเย็น"
-                    />
-
-                    {/* Status */}
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
-                        สถานะการจำหน่าย
-                      </label>
-                      <select
-                        value={formData.status}
-                        onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-                        className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white"
-                      >
-                        <option value="ACTIVE">เปิดจำหน่าย</option>
-                        <option value="INACTIVE">ระงับการขาย</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {/* Price */}
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
                         ราคาขาย (บาท) <span className="text-red-500">*</span>
                       </label>
                       <input
@@ -1362,56 +1615,245 @@ export default function ProductsPage() {
                         min="0"
                         required
                         value={formData.price}
-                        onWheel={(e) => e.currentTarget.blur()}
                         onChange={(e) => setFormData({ ...formData, price: e.target.value })}
-                        placeholder="เช่น 35.00"
-                        className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 font-mono font-bold text-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                      />
-                    </div>
-
-                    {/* Cost */}
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="block text-xs font-bold text-slate-700">
-                          ต้นทุนสินค้า (บาท)
-                        </label>
-                        {editingProduct?.recipe && editingProduct.recipe.items?.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const bomSum = editingProduct.recipe!.items.reduce(
-                                (s, it) => s + it.quantity * Number(it.ingredient.costPerUnit || 0),
-                                0
-                              );
-                              setFormData({ ...formData, cost: bomSum.toFixed(2) });
-                            }}
-                            className="text-[10px] text-emerald-700 font-bold hover:underline cursor-pointer"
-                            title="คลิกเพื่อนำต้นทุนที่คำนวณจากสูตร BOM มาใส่"
-                          >
-                            ⚡ จาก BOM
-                          </button>
-                        )}
-                      </div>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={formData.cost}
-                        onWheel={(e) => e.currentTarget.blur()}
-                        onChange={(e) => setFormData({ ...formData, cost: e.target.value })}
-                        placeholder="เช่น 12.00"
-                        className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 font-mono font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        placeholder="35.00"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 font-mono font-bold text-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
                       />
                     </div>
                   </div>
+
+                  {/* Status */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      สถานะสินค้า
+                    </label>
+                    <select
+                      value={formData.status}
+                      onChange={(e) => setFormData({ ...formData, status: e.target.value })}
+                      className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 font-medium"
+                    >
+                      <option value="ACTIVE">พร้อมขาย (Active)</option>
+                      <option value="INACTIVE">ระงับการขายชั่วคราว (Inactive)</option>
+                    </select>
+                  </div>
+
+                  {/* Recipe Description / Brew steps */}
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      คำอธิบาย / ขั้นตอนวิธีชง (ถ้ามี)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={modalRecipeDescription}
+                      onChange={(e) => setModalRecipeDescription(e.target.value)}
+                      placeholder="เช่น ชงใบชา 200ml เติมนมข้นหวาน 30ml..."
+                      className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 resize-none font-medium"
+                    />
+                  </div>
+                </div>
+
+                {/* Right Column: Recipe Builder (7 cols) - Visible immediately side-by-side */}
+                <div className="lg:col-span-7 flex flex-col space-y-2.5 overflow-visible pb-16 lg:pb-24">
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5 shrink-0">
+                    <div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <Layers className="w-4 h-4 text-emerald-600" />
+                        <h4 className="text-sm font-bold text-slate-800">สูตรการผลิตและตัดสต็อกวัตถุดิบ (BOM)</h4>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200">
+                          * จำเป็นต้องระบุสูตร
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                          {modalRecipeItems.length} รายการ
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        ระบุวัตถุดิบและปริมาณต่อ 1 {formData.unit || 'แก้ว'} เพื่อตัดสต็อกอัตโนมัติเมื่อกดขายหน้าร้าน POS (ต้องมีอย่างน้อย 1 รายการ)
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={addModalRecipeRow}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer shrink-0 transition-all"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>+ เพิ่มวัตถุดิบ</span>
+                    </button>
+                  </div>
+
+                  {modalRecipeItems.length === 0 ? (
+                    <div className="p-6 rounded-2xl bg-rose-50/50 border-2 border-dashed border-rose-300 text-center text-xs text-rose-700 flex flex-col items-center justify-center my-auto">
+                      <AlertCircle className="w-9 h-9 text-rose-500 mb-2" />
+                      <p className="font-bold text-rose-800 text-sm">จำเป็นต้องกำหนดสูตรวัตถุดิบอย่างน้อย 1 รายการ</p>
+                      <p className="text-[11px] text-rose-600 mt-1 max-w-xs">
+                        ต้องเพิ่มวัตถุดิบและปริมาณที่ใช้ เพื่อให้ระบบตัดสต็อกเมื่อขายหน้าร้านได้ (ไม่สามารถบันทึกโดยไม่มีสูตรได้)
+                      </p>
+                      <button
+                        type="button"
+                        onClick={addModalRecipeRow}
+                        className="mt-3 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>+ เพิ่มวัตถุดิบในสูตรทันที</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="border border-slate-200 rounded-2xl overflow-visible bg-white flex flex-col flex-1 min-h-[300px]">
+                      <div className="overflow-x-auto overflow-y-visible">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead>
+                            <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold text-[11px]">
+                              <th className="py-2 px-2 text-center w-8">#</th>
+                              <th className="py-2 px-2.5">เลือกวัตถุดิบ (คงเหลือในสต็อก)</th>
+                              <th className="py-2 px-2 w-24 text-center">ปริมาณ</th>
+                              <th className="py-2 px-1.5 w-16 text-center">หน่วย</th>
+                              <th className="py-2 px-2.5 w-24 text-right">ต้นทุน (฿)</th>
+                              <th className="py-2 px-1.5 w-8 text-center">ลบ</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {modalRecipeItems.map((item, idx) => {
+                              const selectedIng = modalAvailableIngredients.find(
+                                (i) => i.ingredientId === Number(item.ingredientId)
+                              );
+                              const availStock = selectedIng ? Number(selectedIng.expectedStock || 0) : 0;
+                              const usedQty = parseFloat(item.quantity) || 0;
+                              const newStock = Number((availStock - usedQty).toFixed(4));
+                              const lineCost = selectedIng ? usedQty * Number(selectedIng.costPerUnit || 0) : 0;
+
+                              const isDuplicate = modalRecipeItems.some(
+                                (other, otherIdx) => otherIdx !== idx && other.ingredientId && other.ingredientId === item.ingredientId
+                              );
+
+                              return (
+                                <tr key={idx} className="hover:bg-slate-50/60 transition-colors">
+                                  <td className="py-2.5 px-2 text-center text-slate-400 font-bold align-top pt-3 text-[11px]">
+                                    {idx + 1}
+                                  </td>
+                                  <td className="py-2 px-2.5 align-top">
+                                    {/* Combobox Search / Selector */}
+                                    <div className="relative">
+                                      <div className="relative flex items-center">
+                                        <input
+                                          id={`admin-modal-recipe-ing-input-${idx}`}
+                                          type="text"
+                                          value={item.customName || ''}
+                                          onClick={(e) => openModalSearchForIdx(idx, e.currentTarget)}
+                                          onFocus={(e) => openModalSearchForIdx(idx, e.currentTarget)}
+                                          onChange={(e) => {
+                                            updateModalRecipeRow(idx, 'customName', e.target.value);
+                                            openModalSearchForIdx(idx, e.currentTarget);
+                                          }}
+                                          placeholder="พิมพ์ค้นหาหรือคลิกเลือกวัตถุดิบ..."
+                                          className="w-full pl-2.5 pr-7 py-1.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 font-medium bg-white"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            if (modalActiveRecipeSearchIdx === idx) {
+                                              setModalActiveRecipeSearchIdx(null);
+                                              setModalDropdownPosition(null);
+                                            } else {
+                                              openModalSearchForIdx(idx, e.currentTarget);
+                                            }
+                                          }}
+                                          className="absolute right-1.5 text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+                                        >
+                                          <ChevronDown className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+
+                                      {/* Live badges under selected ingredient */}
+                                      {selectedIng && (
+                                        <div className="flex flex-wrap items-center gap-1 mt-1 text-[10px]">
+                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700">
+                                            <span className="text-slate-500">สต็อก:</span>
+                                            <span className="font-mono font-bold">{availStock.toLocaleString()} {selectedIng.unit}</span>
+                                          </span>
+
+                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200">
+                                            <span>ใช้:</span>
+                                            <span className="font-mono font-bold">{usedQty > 0 ? `-${usedQty.toLocaleString()}` : '0'}</span>
+                                          </span>
+
+                                          <span
+                                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border font-medium ${
+                                              newStock < 0
+                                                ? 'bg-red-50 border-red-300 text-red-700 font-bold'
+                                                : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                            }`}
+                                          >
+                                            <span>เหลือใหม่:</span>
+                                            <span className="font-mono font-bold">{newStock.toLocaleString()} {selectedIng.unit}</span>
+                                          </span>
+                                        </div>
+                                      )}
+
+                                      {isDuplicate && (
+                                        <div className="mt-1 text-[10px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 inline-block">
+                                          ⚠️ มีวัตถุดิบนี้ในสูตรแล้ว
+                                        </div>
+                                      )}
+                                    </div>
+                                  </td>
+                                  <td className="py-2 px-2 align-top pt-2">
+                                    <input
+                                      type="number"
+                                      step="any"
+                                      min="0.0001"
+                                      required
+                                      value={item.quantity}
+                                      onChange={(e) => updateModalRecipeRow(idx, 'quantity', e.target.value)}
+                                      placeholder="1"
+                                      className="w-full px-2 py-1 text-xs rounded-xl border border-slate-300 font-mono font-bold text-center focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                                    />
+                                  </td>
+                                  <td className="py-2 px-1.5 align-top pt-2.5 text-center font-semibold text-slate-600 text-[11px]">
+                                    {item.unit || selectedIng?.unit || '-'}
+                                  </td>
+                                  <td className="py-2 px-2.5 align-top pt-2.5 text-right font-mono font-bold text-slate-700 text-xs">
+                                    ฿{lineCost.toFixed(2)}
+                                  </td>
+                                  <td className="py-2 px-1.5 align-top pt-2 text-center">
+                                    <button
+                                      type="button"
+                                      onClick={() => removeModalRecipeRow(idx)}
+                                      className="p-1 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                                      title="ลบวัตถุดิบแถวนี้"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                          <tfoot>
+                            <tr className="bg-emerald-50/90 border-t border-slate-200 font-bold text-slate-800 text-xs">
+                              <td colSpan={4} className="py-2.5 px-3 text-right">
+                                ต้นทุนวัตถุดิบรวมต่อ 1 {formData.unit || 'แก้ว'}:
+                              </td>
+                              <td className="py-2.5 px-2.5 text-right font-mono font-black text-emerald-800 text-sm">
+                                ฿{previewModalRecipeCost.toFixed(2)}
+                              </td>
+                              <td />
+                            </tr>
+                          </tfoot>
+                        </table>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Submit Buttons */}
-              <div className="pt-3.5 border-t border-slate-100 mt-4 flex items-center justify-end gap-2.5">
+              {/* Action Buttons */}
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2.5 shrink-0 mt-3">
                 <button
                   type="button"
-                  onClick={() => setModalOpen(false)}
+                  onClick={() => {
+                    setModalOpen(false);
+                    setModalActiveRecipeSearchIdx(null);
+                    setModalDropdownPosition(null);
+                  }}
                   className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
                 >
                   ยกเลิก
@@ -1419,12 +1861,114 @@ export default function ProductsPage() {
                 <button
                   type="submit"
                   disabled={submitting || uploadingImage}
-                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-emerald-600/20 disabled:opacity-60 cursor-pointer"
+                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-emerald-600/20 disabled:opacity-60 cursor-pointer transition-all"
                 >
-                  {submitting ? 'กำลังบันทึก...' : 'บันทึกข้อมูล'}
+                  {submitting ? 'กำลังบันทึก...' : 'บันทึกเมนูและสูตร'}
                 </button>
               </div>
             </form>
+
+            {/* Floating Fixed Dropdown Popover */}
+            {modalActiveRecipeSearchIdx !== null && modalDropdownPosition && (() => {
+              const currentItem = modalRecipeItems[modalActiveRecipeSearchIdx];
+              const keyword = (currentItem?.customName || '').trim().toLowerCase();
+              const filtered = modalAvailableIngredients.filter(
+                (ing) =>
+                  !keyword ||
+                  ing.name.toLowerCase().includes(keyword) ||
+                  ing.code.toLowerCase().includes(keyword) ||
+                  (ing.category && ing.category.toLowerCase().includes(keyword))
+              );
+
+              return (
+                <>
+                  <div
+                    className="fixed inset-0 z-[99998]"
+                    onClick={() => {
+                      setModalActiveRecipeSearchIdx(null);
+                      setModalDropdownPosition(null);
+                    }}
+                  />
+
+                  <div
+                    id="admin-modal-recipe-dropdown-popover"
+                    style={{
+                      position: 'fixed',
+                      top: modalDropdownPosition.top,
+                      left: modalDropdownPosition.left,
+                      width: modalDropdownPosition.width,
+                      zIndex: 99999,
+                    }}
+                    className="bg-white rounded-2xl shadow-2xl border border-slate-300 overflow-hidden flex flex-col ring-4 ring-black/15 animate-in fade-in duration-100 max-w-[92vw]"
+                  >
+                    <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-xs font-bold text-slate-700 shrink-0">
+                      <span className="flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>เลือกวัตถุดิบ ({filtered.length} รายการ)</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModalActiveRecipeSearchIdx(null);
+                          setModalDropdownPosition(null);
+                        }}
+                        className="p-1 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-200/60 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+                      {filtered.length === 0 ? (
+                        <div className="p-4 text-center text-xs text-slate-400">
+                          ไม่พบวัตถุดิบที่ตรงกับคำค้นหา
+                        </div>
+                      ) : (
+                        filtered.map((ing) => (
+                          <button
+                            key={ing.ingredientId}
+                            type="button"
+                            onClick={() => {
+                              updateModalRecipeRow(modalActiveRecipeSearchIdx, 'ingredientId', ing.ingredientId);
+                              updateModalRecipeRow(modalActiveRecipeSearchIdx, 'customName', ing.name);
+                              updateModalRecipeRow(modalActiveRecipeSearchIdx, 'unit', ing.unit);
+                              setModalActiveRecipeSearchIdx(null);
+                              setModalDropdownPosition(null);
+                            }}
+                            className="w-full px-3.5 py-2.5 text-left hover:bg-emerald-50/70 transition-colors flex items-center justify-between gap-2 group cursor-pointer"
+                          >
+                            <div>
+                              <div className="font-bold text-slate-800 text-xs group-hover:text-emerald-800 flex items-center gap-1.5">
+                                <span>{ing.name}</span>
+                                {ing.category && (
+                                  <span className="text-[10px] font-normal text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded">
+                                    {ing.category}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] text-slate-400 font-mono mt-0.5">
+                                รหัส: {ing.code} | ต้นทุน ฿{Number(ing.costPerUnit || 0).toFixed(2)}/{ing.unit}
+                              </div>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-block ${
+                                  ing.expectedStock > 0
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-red-100 text-red-700'
+                                }`}
+                              >
+                                คงเหลือ {ing.expectedStock.toLocaleString()} {ing.unit}
+                              </span>
+                            </div>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       )}
