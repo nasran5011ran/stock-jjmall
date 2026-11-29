@@ -146,17 +146,24 @@ export async function calculateStoreReconciliation(storeId: number): Promise<Sto
   }
 
   return ingredients.map((ing) => {
-    // If the ingredient was counted, its opening stock is the actual counted quantity
-    // If it's a new ingredient added after the last count, its opening stock is its initial currentStock
-    const isNewAfterLastCount = lastCount ? new Date(ing.createdAt).getTime() > new Date(lastCount.createdAt).getTime() : true;
-    const opening = lastCountItemsMap.has(ing.id)
-      ? (lastCountItemsMap.get(ing.id) ?? 0)
-      : (isNewAfterLastCount ? Number(ing.currentStock) : 0);
-
     const inbound = Number((inboundMap.get(ing.id) ?? 0).toFixed(4));
     const sales = Number((salesMap.get(ing.id) ?? 0).toFixed(4));
     const waste = Number((wasteMap.get(ing.id) ?? 0).toFixed(4));
     const adj = Number((adjustmentDiffMap.get(ing.id) ?? 0).toFixed(4));
+
+    // ยอดยกมา (Opening Stock):
+    // 1. ถ้ามีในใบนับสต็อกล่าสุด (lastCount) ให้อิงตามยอดที่นับจริง
+    // 2. ถ้าไม่มีในใบนับสต็อก (เช่น เพิ่มวัตถุดิบใหม่เข้าร้าน):
+    //    - ร้านไม่เคยมีวัตถุดิบนี้มาก่อนตอนนับสต็อกล่าสุด ยอดยกมาต้องเป็น 0 (สต็อกทั้งหมดจะมาจากการรับเข้า inbound)
+    //    - ยกเว้นกรณีไม่มีประวัติเคลื่อนไหวใดๆ เลย (inbound=0, sales=0) แต่มีสต็อกคงค้างเดิม ให้อิงจาก currentStock
+    let opening = 0;
+    if (lastCountItemsMap.has(ing.id)) {
+      opening = lastCountItemsMap.get(ing.id) ?? 0;
+    } else {
+      const hasMovement = inbound > 0 || sales > 0 || waste > 0 || adj !== 0;
+      opening = hasMovement ? 0 : Number(ing.currentStock);
+    }
+
     const expected = Math.max(0, Math.round((opening + inbound - sales + adj) * 10000) / 10000);
     const hasStockHistory = opening > 0 || inbound > 0 || lastCountItemsMap.has(ing.id);
 
