@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   reactStrictMode: false,
+  serverExternalPackages: ["@prisma/client", "prisma"],
   experimental: {
     optimizePackageImports: ["lucide-react", "swr"],
   },

@@ -20,9 +20,6 @@ export default function StaffLayout({ children }: StaffLayoutProps) {
     if (!loading) {
       if (!user) {
         router.replace('/login');
-      } else if (user.role === 'ADMIN') {
-        // ผู้ดูแลระบบ (Admin) ไม่มีหน้าที่ขายสินค้าหน้าร้าน ส่งไปยังหน้ารายงานยอดขายประจำวัน
-        router.replace('/admin/reports/sales');
       }
     }
   }, [user, loading, router]);
@@ -34,7 +31,7 @@ export default function StaffLayout({ children }: StaffLayoutProps) {
     document.documentElement.style.colorScheme = 'light';
   }, []);
 
-  if (loading || !user || user.role === 'ADMIN') {
+  if (loading || !user) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
         <div className="flex flex-col items-center gap-3">

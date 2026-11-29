@@ -1,15 +1,8 @@
 import type { Metadata } from "next";
-import { Prompt } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "@/context/auth-context";
 import { SWRProvider } from "@/lib/swr-provider";
 import { ThemeProvider } from "@/context/theme-context";
-
-const promptFont = Prompt({
-  weight: ["300", "400", "500", "600", "700"],
-  subsets: ["latin", "thai"],
-  variable: "--font-prompt",
-});
 
 export const metadata: Metadata = {
   title: "JJ Mall POS & Stock Management System",
@@ -32,7 +25,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="th" suppressHydrationWarning className={`${promptFont.variable} h-full antialiased`}>
+    <html lang="th" suppressHydrationWarning className="h-full antialiased">
       <head>
         {/* Anti-FOUC Theme Script: Strictly locks /login, /staff, and non-admin routes to Light Mode */}
         <script

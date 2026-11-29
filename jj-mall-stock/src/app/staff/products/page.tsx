@@ -261,7 +261,7 @@ export default function StaffProductsPage() {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
       // Filter out products of other specific stores if needed
-      const isMyStoreOrCentral = !p.storeId || p.storeId === user?.id;
+      const isMyStoreOrCentral = user?.role === 'ADMIN' || !p.storeId || p.storeId === user?.id;
       if (!isMyStoreOrCentral) return false;
 
       const matchSearch =
@@ -1057,8 +1057,10 @@ export default function StaffProductsPage() {
                                                 : 'bg-emerald-50 border-emerald-300 text-emerald-800'
                                             }`}
                                           >
-                                            <span>เหลือใหม่:</span>
-                                            <span className="font-mono font-bold">{newStock.toLocaleString()} {selectedIng.unit}</span>
+                                            <span>{newStock < 0 ? 'ขาด:' : 'เหลือใหม่:'}</span>
+                                            <span className="font-mono font-bold">
+                                              {newStock < 0 ? Math.abs(newStock).toLocaleString() : newStock.toLocaleString()} {selectedIng.unit}
+                                            </span>
                                           </span>
                                         </div>
                                       )}

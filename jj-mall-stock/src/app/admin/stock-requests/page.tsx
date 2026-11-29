@@ -84,8 +84,8 @@ interface ReceiveItemState {
   unit: string;
   category?: string | null;
   requestedQty: number;
-  receivedQty: number;
-  costPerUnit: number;
+  receivedQty: number | string;
+  costPerUnit: number | string;
   storeStockBefore: number;
 }
 
@@ -303,9 +303,13 @@ export default function AdminStockRequestsPage() {
     if (!selectedRequisition) return;
     setActionError(null);
 
-    const hasInvalid = receiveItems.some((it) => isNaN(it.receivedQty) || it.receivedQty < 0);
+    const hasInvalid = receiveItems.some((it) => {
+      const q = typeof it.receivedQty === 'string' ? parseFloat(it.receivedQty) : it.receivedQty;
+      const c = typeof it.costPerUnit === 'string' ? parseFloat(it.costPerUnit) : it.costPerUnit;
+      return isNaN(q) || q < 0 || isNaN(c) || c < 0;
+    });
     if (hasInvalid) {
-      const err = 'กรุณากรอกจำนวนที่รับจริงให้ถูกต้อง (ต้องเป็นตัวเลข 0 ขึ้นไป)';
+      const err = 'กรุณากรอกจำนวนที่รับจริงและราคาต่อหน่วยให้ถูกต้อง (ต้องเป็นตัวเลข 0 ขึ้นไป)';
       setActionError(err);
       await showErrorAlert('ข้อมูลไม่ถูกต้อง', err);
       return;
@@ -322,8 +326,8 @@ export default function AdminStockRequestsPage() {
           receiveNote: receiveNote.trim() || undefined,
           items: receiveItems.map((it) => ({
             id: it.id,
-            receivedQty: it.receivedQty,
-            costPerUnit: it.costPerUnit,
+            receivedQty: typeof it.receivedQty === 'string' ? (parseFloat(it.receivedQty) || 0) : it.receivedQty,
+            costPerUnit: typeof it.costPerUnit === 'string' ? (parseFloat(it.costPerUnit) || 0) : it.costPerUnit,
           })),
         }),
       });
@@ -368,8 +372,8 @@ export default function AdminStockRequestsPage() {
   // Calculation for receive modal actual total amount
   const receiveModalTotal = useMemo(() => {
     return receiveItems.reduce((sum, item) => {
-      const qty = Number(item.receivedQty || 0);
-      const cost = Number(item.costPerUnit || 0);
+      const qty = typeof item.receivedQty === 'string' ? (parseFloat(item.receivedQty) || 0) : Number(item.receivedQty || 0);
+      const cost = typeof item.costPerUnit === 'string' ? (parseFloat(item.costPerUnit) || 0) : Number(item.costPerUnit || 0);
       return sum + qty * cost;
     }, 0);
   }, [receiveItems]);
@@ -997,8 +1001,8 @@ export default function AdminStockRequestsPage() {
                   <Layers className="w-4 h-4 text-emerald-600" />
                   <span>รายการวัตถุดิบ ({receiveItems.length} รายการ)</span>
                 </h4>
-                <span className="text-[11px] text-slate-400">
-                  กรอกจำนวนที่ซื้อได้จริงในช่องสีขาว
+                <span className="text-[11px] text-slate-500 font-medium">
+                  สามารถแก้ไขจำนวนที่รับจริงและราคาต่อหน่วย (ซื้อจริง) ในช่องสีขาว
                 </span>
               </div>
 
@@ -1012,19 +1016,20 @@ export default function AdminStockRequestsPage() {
                       <th className="py-2.5 px-3 text-right">จำนวนที่ขอ</th>
                       <th className="py-2.5 px-3 text-center">จำนวนที่รับจริง *</th>
                       <th className="py-2.5 px-3 text-center">สถานะจำนวน</th>
-                      <th className="py-2.5 px-3 text-right">ราคา/หน่วย (฿)</th>
+                      <th className="py-2.5 px-3 text-right">ราคา/หน่วย (฿) *</th>
                       <th className="py-2.5 px-3 text-right">รวมเงินจริง (฿)</th>
                       <th className="py-2.5 px-3 text-right">สต็อกหลังรับเข้า</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {receiveItems.map((item, idx) => {
-                      const reqQty = item.requestedQty;
-                      const recQty = item.receivedQty;
+                      const reqQty = Number(item.requestedQty || 0);
+                      const recQty = typeof item.receivedQty === 'string' ? (parseFloat(item.receivedQty) || 0) : Number(item.receivedQty || 0);
+                      const costVal = typeof item.costPerUnit === 'string' ? (parseFloat(item.costPerUnit) || 0) : Number(item.costPerUnit || 0);
                       const isShort = recQty < reqQty;
                       const isZero = recQty === 0;
                       const isOver = recQty > reqQty;
-                      const lineTotal = recQty * item.costPerUnit;
+                      const lineTotal = recQty * costVal;
                       const stockAfter = item.storeStockBefore + recQty;
 
                       return (
@@ -1067,12 +1072,12 @@ export default function AdminStockRequestsPage() {
                                 step="any"
                                 value={item.receivedQty}
                                 onChange={(e) => {
-                                  const val = parseFloat(e.target.value);
+                                  const val = e.target.value;
                                   setReceiveItems((prev) =>
-                                    prev.map((p, i) => (i === idx ? { ...p, receivedQty: isNaN(val) ? 0 : val } : p))
+                                    prev.map((p, i) => (i === idx ? { ...p, receivedQty: val } : p))
                                   );
                                 }}
-                                className="w-24 px-2.5 py-1.5 text-right font-mono font-bold text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white"
+                                className="w-24 px-2.5 py-1.5 text-right font-mono font-bold text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white shadow-2xs"
                               />
                               <span className="text-[10px] text-slate-500 font-medium shrink-0">{item.unit}</span>
                             </div>
@@ -1109,12 +1114,12 @@ export default function AdminStockRequestsPage() {
                                 step="any"
                                 value={item.costPerUnit}
                                 onChange={(e) => {
-                                  const val = parseFloat(e.target.value);
+                                  const val = e.target.value;
                                   setReceiveItems((prev) =>
-                                    prev.map((p, i) => (i === idx ? { ...p, costPerUnit: isNaN(val) ? 0 : val } : p))
+                                    prev.map((p, i) => (i === idx ? { ...p, costPerUnit: val } : p))
                                   );
                                 }}
-                                className="w-20 px-2 py-1.5 text-right font-mono text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-slate-50"
+                                className="w-24 px-2.5 py-1.5 text-right font-mono font-bold text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white shadow-2xs"
                               />
                             </div>
                           </td>

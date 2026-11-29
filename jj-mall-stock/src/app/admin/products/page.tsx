@@ -1806,8 +1806,10 @@ export default function ProductsPage() {
                                                 : 'bg-emerald-50 border-emerald-300 text-emerald-800'
                                             }`}
                                           >
-                                            <span>เหลือใหม่:</span>
-                                            <span className="font-mono font-bold">{newStock.toLocaleString()} {selectedIng.unit}</span>
+                                            <span>{newStock < 0 ? 'ขาด:' : 'เหลือใหม่:'}</span>
+                                            <span className="font-mono font-bold">
+                                              {newStock < 0 ? Math.abs(newStock).toLocaleString() : newStock.toLocaleString()} {selectedIng.unit}
+                                            </span>
                                           </span>
                                         </div>
                                       )}
