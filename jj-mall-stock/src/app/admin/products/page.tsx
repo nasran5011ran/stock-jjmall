@@ -1139,7 +1139,6 @@ export default function ProductsPage() {
               onChange={(val) => setSelectedStore(val)}
               options={[
                 { value: 'ALL', label: 'ร้านค้าทั้งหมด', count: products.length },
-                { value: 'CENTRAL', label: 'เมนูใช้ทุกร้าน', count: products.filter((p) => !p.storeId).length },
                 ...staffStores.map((st) => ({
                   value: String(st.id),
                   label: st.name,
@@ -1589,11 +1588,6 @@ export default function ProductsPage() {
                           value: '',
                           label: 'ร้านค้าทั้งหมด',
                           count: products.length,
-                        },
-                        {
-                          value: 'CENTRAL',
-                          label: 'เมนูใช้ทุกร้าน',
-                          count: products.filter((p) => !p.storeId).length,
                         },
                         ...staffStores.map((st) => ({
                           value: String(st.id),
