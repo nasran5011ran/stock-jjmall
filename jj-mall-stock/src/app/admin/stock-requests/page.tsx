@@ -305,11 +305,10 @@ export default function AdminStockRequestsPage() {
 
     const hasInvalid = receiveItems.some((it) => {
       const q = typeof it.receivedQty === 'string' ? parseFloat(it.receivedQty) : it.receivedQty;
-      const c = typeof it.costPerUnit === 'string' ? parseFloat(it.costPerUnit) : it.costPerUnit;
-      return isNaN(q) || q < 0 || isNaN(c) || c < 0;
+      return isNaN(q) || q < 0;
     });
     if (hasInvalid) {
-      const err = 'กรุณากรอกจำนวนที่รับจริงและราคาต่อหน่วยให้ถูกต้อง (ต้องเป็นตัวเลข 0 ขึ้นไป)';
+      const err = 'กรุณากรอกจำนวนที่รับจริงให้ถูกต้อง (ต้องเป็นตัวเลข 0 ขึ้นไป)';
       setActionError(err);
       await showErrorAlert('ข้อมูลไม่ถูกต้อง', err);
       return;
@@ -989,7 +988,7 @@ export default function AdminStockRequestsPage() {
               <div className="space-y-1">
                 <span className="font-bold text-amber-900">แก้ไขจำนวนที่ซื้อได้จริงก่อนรับเข้าสต็อก:</span>
                 <p className="text-[11px] text-amber-800 leading-relaxed">
-                  กรณีซื้อวัตถุดิบ<strong>ไม่ครบตามจำนวนที่ขอ</strong> สามารถแก้ไขตัวเลขในช่อง <strong>&quot;จำนวนที่รับจริง&quot;</strong> และราคาต้นทุนได้ ระบบจะคำนวณยอดเงินรวมและนำเฉพาะจำนวนที่รับจริงเพิ่มเข้าสต็อกร้านค้าทันที
+                  กรณีซื้อวัตถุดิบ<strong>ไม่ครบตามจำนวนที่ขอ</strong> สามารถแก้ไขตัวเลขในช่อง <strong>&quot;จำนวนที่รับจริง&quot;</strong> ได้ โดย<strong>ราคา/หน่วยจะอิงตามข้อมูลวัตถุดิบ</strong> (หากต้องการแก้ไขราคา กรุณาแก้ไขที่หน้าจัดการวัตถุดิบ)
                 </p>
               </div>
             </div>
@@ -1002,7 +1001,7 @@ export default function AdminStockRequestsPage() {
                   <span>รายการวัตถุดิบ ({receiveItems.length} รายการ)</span>
                 </h4>
                 <span className="text-[11px] text-slate-500 font-medium">
-                  สามารถแก้ไขจำนวนที่รับจริงและราคาต่อหน่วย (ซื้อจริง) ในช่องสีขาว
+                  สามารถแก้ไขจำนวนที่รับจริงในช่องสีขาว (ราคา/หน่วยอิงตามข้อมูลวัตถุดิบ)
                 </span>
               </div>
 
@@ -1016,7 +1015,7 @@ export default function AdminStockRequestsPage() {
                       <th className="py-2.5 px-3 text-right">จำนวนที่ขอ</th>
                       <th className="py-2.5 px-3 text-center">จำนวนที่รับจริง *</th>
                       <th className="py-2.5 px-3 text-center">สถานะจำนวน</th>
-                      <th className="py-2.5 px-3 text-right">ราคา/หน่วย (฿) *</th>
+                      <th className="py-2.5 px-3 text-right">ราคา/หน่วย (฿)</th>
                       <th className="py-2.5 px-3 text-right">รวมเงินจริง (฿)</th>
                       <th className="py-2.5 px-3 text-right">สต็อกหลังรับเข้า</th>
                     </tr>
@@ -1104,24 +1103,11 @@ export default function AdminStockRequestsPage() {
                             )}
                           </td>
 
-                          {/* Editable Cost Per Unit */}
+                          {/* Non-editable Cost Per Unit */}
                           <td className="py-3 px-3 text-right">
-                            <div className="inline-flex items-center gap-1 justify-end">
-                              <span className="text-[10px] text-slate-400">฿</span>
-                              <input
-                                type="number"
-                                min="0"
-                                step="any"
-                                value={item.costPerUnit}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  setReceiveItems((prev) =>
-                                    prev.map((p, i) => (i === idx ? { ...p, costPerUnit: val } : p))
-                                  );
-                                }}
-                                className="w-24 px-2.5 py-1.5 text-right font-mono font-bold text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white shadow-2xs"
-                              />
-                            </div>
+                            <span className="inline-block font-mono font-bold text-xs text-slate-700 bg-slate-100/90 px-2.5 py-1.5 rounded-xl border border-slate-200">
+                              ฿{costVal.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
                           </td>
 
                           {/* Line Total */}

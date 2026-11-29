@@ -532,12 +532,11 @@ export async function PUT(req: NextRequest) {
           });
 
           if (receivedQty > 0) {
-            // Update ingredient stock and costPerUnit if modified
+            // Update ingredient stock only (costPerUnit is fixed and must only be edited in admin/ingredients)
             const updatedIng = await tx.ingredient.update({
               where: { id: item.ingredientId },
               data: {
                 currentStock: { increment: receivedQty },
-                ...(costPerUnit !== undefined && costPerUnit > 0 ? { costPerUnit } : {}),
               },
             });
 
