@@ -8,6 +8,7 @@ export interface SearchableOption {
   label: string;
   count?: number;
   hasDot?: boolean;
+  searchText?: string;
 }
 
 interface SearchableSelectProps {
@@ -49,7 +50,10 @@ export default function SearchableSelect({
   const filteredOptions = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return options;
-    return options.filter((o) => o.label.toLowerCase().includes(q));
+    return options.filter((o) =>
+      o.label.toLowerCase().includes(q) ||
+      (o.searchText && o.searchText.toLowerCase().includes(q))
+    );
   }, [options, search]);
 
   const updatePosition = () => {
