@@ -58,21 +58,25 @@ export async function POST(req: NextRequest) {
       user: userPayload,
     });
 
+    const isHttps =
+      req.nextUrl.protocol === 'https:' ||
+      req.headers.get('x-forwarded-proto') === 'https';
+
     response.cookies.set({
       name: 'token',
       value: token,
       httpOnly: true,
-      secure: false,
+      secure: isHttps,
       sameSite: 'lax',
       path: '/',
       maxAge: 60 * 60 * 24 * 7, // 7 days
     });
 
     return response;
-  } catch (error: any) {
+  } catch (error) {
     console.error('Login error:', error);
     return NextResponse.json(
-      { success: false, message: 'เกิดข้อผิดพลาดในการเข้าสู่ระบบ: ' + error.message },
+      { success: false, message: 'เกิดข้อผิดพลาดในการเข้าสู่ระบบ' },
       { status: 500 }
     );
   }

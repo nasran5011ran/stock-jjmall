@@ -72,7 +72,7 @@ export default function LoginPage() {
             </div>
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/60 mb-2">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              JJ Mall Inventory & Stock Management System
+              stock-jjmall & Stock Management System
             </div>
             <h1 className="text-xl sm:text-2xl font-bold text-slate-800 tracking-tight">
               เข้าสู่ระบบจัดการสต็อกสินค้า

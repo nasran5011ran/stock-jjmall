@@ -1,5 +1,15 @@
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
+///// คำสั่งสำหรับ start server ////////////////////
+
+pm2 start ecosystem.config.js
+pm2 save
+pm2 status
+
+DATABASE_URL="mysql://root:admin1234@192.168.11.24:3306/stock-jjmall"
+
+URL database ของเครื่อง server
+
 ## Getting Started
 
 First, run the development server:

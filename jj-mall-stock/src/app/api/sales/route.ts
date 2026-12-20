@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/auth';
@@ -284,7 +285,7 @@ export async function POST(req: NextRequest) {
     // 3. Generate Sale Number (e.g. SALE-20261110-0001)
     const now = new Date();
     const dateStr = now.toISOString().slice(0, 10).replace(/-/g, '');
-    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
+    const randomSuffix = crypto.randomInt(1000, 10000);
     const saleNumber = `SALE-${dateStr}-${randomSuffix}`;
 
     // 4. Execute Atomic Transaction: Create Sale + Auto-deduct BOM Ingredients + Log Real-time Stock Transactions

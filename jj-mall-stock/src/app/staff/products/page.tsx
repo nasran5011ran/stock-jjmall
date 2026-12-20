@@ -27,6 +27,7 @@ import {
 import { useAuth } from '@/context/auth-context';
 import Pagination from '@/components/Pagination';
 import SearchableSelect from '@/components/ui/searchable-select';
+import AutocompleteSuggest from '@/components/ui/autocomplete-suggest';
 import { confirmDeleteAlert, showSuccessAlert, showErrorAlert } from '@/lib/sweetalert';
 
 interface ProductItem {
@@ -164,8 +165,8 @@ export default function StaffProductsPage() {
   const [formData, setFormData] = useState({
     code: '',
     name: '',
-    category: 'เครื่องดื่มเย็น',
-    unit: 'แก้ว',
+    category: '',
+    unit: '',
     price: '',
     cost: '',
     image: '',
@@ -256,6 +257,28 @@ export default function StaffProductsPage() {
     return Array.from(set);
   }, [products]);
 
+  const existingCategories = useMemo(() => {
+    const set = new Set<string>();
+    products.forEach((p) => {
+      if (p.category?.trim()) set.add(p.category.trim());
+    });
+    ['เครื่องดื่มเย็น', 'เครื่องดื่มร้อน', 'เบเกอรี่', 'ของหวาน', 'ของทานเล่น', 'อาหารจานเดียว', 'สินค้าทั่วไป'].forEach(
+      (c) => set.add(c)
+    );
+    return Array.from(set);
+  }, [products]);
+
+  const existingUnits = useMemo(() => {
+    const set = new Set<string>();
+    products.forEach((p) => {
+      if (p.unit?.trim()) set.add(p.unit.trim());
+    });
+    ['แก้ว', 'ขวด', 'ชิ้น', 'กล่อง', 'ถุง', 'จาน', 'ชุด', 'กิโลกรัม', 'กรัม', 'ลิตร', 'มิลลิลิตร', 'กระป๋อง', 'ซอง', 'แพ็ค'].forEach(
+      (u) => set.add(u)
+    );
+    return Array.from(set);
+  }, [products]);
+
   // Show products belonging to this staff store OR central
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -289,8 +312,8 @@ export default function StaffProductsPage() {
     setFormData({
       code: `PRD-${Math.floor(100 + Math.random() * 900)}`,
       name: '',
-      category: 'เครื่องดื่มเย็น',
-      unit: 'แก้ว',
+      category: '',
+      unit: '',
       price: '',
       cost: '',
       image: '',
@@ -319,8 +342,8 @@ export default function StaffProductsPage() {
     setFormData({
       code: p.code,
       name: p.name,
-      category: p.category || 'เครื่องดื่มเย็น',
-      unit: p.unit || 'แก้ว',
+      category: p.category || '',
+      unit: p.unit || '',
       price: String(p.price || ''),
       cost: p.cost ? String(p.cost) : '',
       image: p.image && p.image !== 'null' ? p.image : '',
@@ -841,13 +864,13 @@ export default function StaffProductsPage() {
                       <label className="block text-[11px] font-bold text-slate-700 mb-1">
                         หน่วยนับ <span className="text-red-500">*</span>
                       </label>
-                      <input
-                        type="text"
+                      <AutocompleteSuggest
                         required
                         value={formData.unit}
-                        onChange={(e) => setFormData({ ...formData, unit: e.target.value })}
-                        placeholder="เช่น แก้ว"
-                        className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                        onChange={(val) => setFormData({ ...formData, unit: val })}
+                        suggestions={existingUnits}
+                        placeholder="เช่น แก้ว, ชิ้น (หรือพิมพ์ใหม่)"
+                        inputClassName="!px-2.5 !py-1.5"
                       />
                     </div>
                   </div>
@@ -871,14 +894,15 @@ export default function StaffProductsPage() {
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        หมวดหมู่
+                        หมวดหมู่ <span className="text-red-500">*</span>
                       </label>
-                      <input
-                        type="text"
+                      <AutocompleteSuggest
+                        required
                         value={formData.category}
-                        onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-                        placeholder="เครื่องดื่มเย็น"
-                        className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                        onChange={(val) => setFormData({ ...formData, category: val })}
+                        suggestions={existingCategories}
+                        placeholder="เช่น เครื่องดื่มเย็น (หรือพิมพ์ใหม่)"
+                        inputClassName="!px-2.5 !py-1.5"
                       />
                     </div>
                     <div>

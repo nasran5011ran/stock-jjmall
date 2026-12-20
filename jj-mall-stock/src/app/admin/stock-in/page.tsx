@@ -894,13 +894,16 @@ export default function AdminStockInPage() {
                     <span className="text-red-500">*</span>
                   </label>
                   <SearchableSelect
-                    options={staffStores.map((st) => {
-                      const count = ingredients.filter((i) => i.storeId === st.id).length;
-                      return {
-                        value: String(st.id),
-                        label: `🏪 ${st.name} (มี ${count} วัตถุดิบ)`,
-                      };
-                    })}
+                    options={[
+                      { value: '', label: '-- กรุณาเลือกร้านค้า --' },
+                      ...staffStores.map((st) => {
+                        const count = ingredients.filter((i) => i.storeId === st.id).length;
+                        return {
+                          value: String(st.id),
+                          label: `🏪 ${st.name} (มี ${count} วัตถุดิบ)`,
+                        };
+                      }),
+                    ]}
                     value={String(targetStoreId || '')}
                     onChange={(newStoreId) => {
                       setTargetStoreId(newStoreId);

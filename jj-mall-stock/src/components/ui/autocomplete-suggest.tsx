@@ -35,25 +35,29 @@ export default function AutocompleteSuggest({
   direction = 'down',
 }: AutocompleteSuggestProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const [filterByInput, setFilterByInput] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState<number>(-1);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Filter suggestions based on input value
-  const filteredSuggestions = React.useMemo(() => {
-    const trimmed = (value || '').trim().toLowerCase();
-    const cleanList = Array.from(
+  const cleanSuggestions = React.useMemo(() => {
+    return Array.from(
       new Set(suggestions.map((s) => (s || '').trim()).filter(Boolean))
     );
+  }, [suggestions]);
 
-    if (!trimmed) {
-      return cleanList.slice(0, 15);
+  // Filter suggestions based on input value only while actively typing
+  const filteredSuggestions = React.useMemo(() => {
+    const trimmed = (value || '').trim().toLowerCase();
+
+    if (!filterByInput || !trimmed) {
+      return cleanSuggestions.slice(0, 50);
     }
 
-    return cleanList
+    return cleanSuggestions
       .filter((item) => item.toLowerCase().includes(trimmed))
-      .slice(0, 15);
-  }, [suggestions, value]);
+      .slice(0, 50);
+  }, [cleanSuggestions, value, filterByInput]);
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -160,11 +164,13 @@ export default function AutocompleteSuggest({
           value={value}
           onChange={(e) => {
             onChange(e.target.value);
+            setFilterByInput(true);
             setIsOpen(true);
             setHighlightedIndex(-1);
           }}
           onFocus={() => {
-            if (filteredSuggestions.length > 0) {
+            if (cleanSuggestions.length > 0) {
+              setFilterByInput(false);
               setIsOpen(true);
             }
           }}
@@ -178,7 +184,8 @@ export default function AutocompleteSuggest({
           type="button"
           tabIndex={-1}
           onClick={() => {
-            if (!disabled && filteredSuggestions.length > 0) {
+            if (!disabled && cleanSuggestions.length > 0) {
+              setFilterByInput(false);
               setIsOpen((prev) => !prev);
               inputRef.current?.focus();
             }

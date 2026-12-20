@@ -1557,17 +1557,19 @@ export default function IngredientsPage() {
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     เลือกร้านค้า <span className="text-red-500">*</span>
                   </label>
-                  <select
+                  <SearchableSelect
+                    icon="store"
+                    searchPlaceholder="ค้นหาร้านค้า..."
                     value={String(formData.storeId || staffStores[0]?.id || '')}
-                    onChange={(e) => setFormData({ ...formData, storeId: e.target.value })}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white cursor-pointer font-medium"
-                  >
-                    {staffStores.map((st) => (
-                      <option key={st.id} value={st.id}>
-                        🏪 {st.name} (@{st.username})
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setFormData({ ...formData, storeId: val })}
+                    options={staffStores.map((st) => ({
+                      value: String(st.id),
+                      label: `${st.name} (@${st.username})`,
+                      searchText: `${st.name} ${st.username}`,
+                      count: ingredients.filter((i) => i.storeId === st.id).length,
+                    }))}
+                    className="w-full"
+                  />
                 </div>
 
                 <div>
@@ -1715,20 +1717,19 @@ export default function IngredientsPage() {
                     <span>ร้านค้าที่รับเข้า</span>
                     <span className="text-red-500">*</span>
                   </label>
-                  <select
+                  <SearchableSelect
+                    icon="store"
+                    searchPlaceholder="ค้นหาร้านค้า..."
                     value={String(stockInStoreId || staffStores[0]?.id || '')}
-                    onChange={(e) => setStockInStoreId(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white cursor-pointer font-medium"
-                  >
-                    {staffStores.map((st) => {
-                      const count = ingredients.filter((i) => i.storeId === st.id).length;
-                      return (
-                        <option key={st.id} value={st.id}>
-                          🏪 {st.name} ({count} รายการ)
-                        </option>
-                      );
-                    })}
-                  </select>
+                    onChange={(val) => setStockInStoreId(val)}
+                    options={staffStores.map((st) => ({
+                      value: String(st.id),
+                      label: st.name,
+                      searchText: `${st.name} ${st.username}`,
+                      count: ingredients.filter((i) => i.storeId === st.id).length,
+                    }))}
+                    className="w-full"
+                  />
                 </div>
 
                 {/* PO Number */}

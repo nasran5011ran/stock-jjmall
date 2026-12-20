@@ -9,7 +9,6 @@ const MIME_TYPES: Record<string, string> = {
   png: 'image/png',
   webp: 'image/webp',
   gif: 'image/gif',
-  svg: 'image/svg+xml',
   bmp: 'image/bmp',
   jfif: 'image/jpeg',
   ico: 'image/x-icon',
@@ -28,8 +27,8 @@ export async function GET(
     const basePath = path.resolve(process.cwd(), 'public', 'uploads');
     const filePath = path.resolve(basePath, ...pathSegments);
 
-    // Prevent directory traversal attacks
-    if (!filePath.startsWith(basePath)) {
+    // Prevent directory traversal attacks (strict boundary check with path.sep)
+    if (!filePath.startsWith(basePath + path.sep)) {
       return new NextResponse('Forbidden', { status: 403 });
     }
 
@@ -51,6 +50,7 @@ export async function GET(
       headers: {
         'Content-Type': contentType,
         'Content-Length': stat.size.toString(),
+        'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'public, max-age=31536000, immutable',
       },
     });
@@ -73,7 +73,7 @@ export async function HEAD(
     const basePath = path.resolve(process.cwd(), 'public', 'uploads');
     const filePath = path.resolve(basePath, ...pathSegments);
 
-    if (!filePath.startsWith(basePath) || !fs.existsSync(filePath)) {
+    if (!filePath.startsWith(basePath + path.sep) || !fs.existsSync(filePath)) {
       return new NextResponse(null, { status: 404 });
     }
 
@@ -90,6 +90,7 @@ export async function HEAD(
       headers: {
         'Content-Type': contentType,
         'Content-Length': stat.size.toString(),
+        'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'public, max-age=31536000, immutable',
       },
     });

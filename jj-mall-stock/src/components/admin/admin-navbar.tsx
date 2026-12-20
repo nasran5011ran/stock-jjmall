@@ -281,7 +281,7 @@ export default function AdminNavbar({ onOpenSidebar, notificationCount = 0 }: Ad
       };
     }
     return {
-      title: 'JJ Mall Inventory & Stock Management System',
+      title: 'stock-jjmall & Stock Management System',
       icon: Crown,
     };
   };

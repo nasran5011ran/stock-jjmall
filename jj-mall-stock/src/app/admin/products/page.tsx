@@ -834,8 +834,8 @@ export default function ProductsPage() {
     setFormData({
       code: `PRD-${Math.floor(100 + Math.random() * 900)}`,
       name: '',
-      category: 'เครื่องดื่มเย็น',
-      unit: 'แก้ว',
+      category: '',
+      unit: '',
       price: '',
       cost: '',
       minStock: '10',
@@ -866,8 +866,8 @@ export default function ProductsPage() {
     setFormData({
       code: p.code,
       name: p.name,
-      category: p.category || 'เครื่องดื่มเย็น',
-      unit: p.unit || 'แก้ว',
+      category: p.category || '',
+      unit: p.unit || '',
       price: p.price.toString(),
       cost: p.cost ? p.cost.toString() : '',
       minStock: p.minStock ? p.minStock.toString() : '10',
@@ -1578,13 +1578,13 @@ export default function ProductsPage() {
                       <label className="block text-[11px] font-bold text-slate-700 mb-1">
                         หน่วยนับ <span className="text-red-500">*</span>
                       </label>
-                      <input
-                        type="text"
+                      <AutocompleteSuggest
                         required
                         value={formData.unit}
-                        onChange={(e) => setFormData({ ...formData, unit: e.target.value })}
-                        placeholder="เช่น แก้ว, ชิ้น"
-                        className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 font-medium"
+                        onChange={(val) => setFormData({ ...formData, unit: val })}
+                        suggestions={existingUnits}
+                        placeholder="เช่น แก้ว, ชิ้น (หรือพิมพ์ใหม่)"
+                        inputClassName="!px-2.5 !py-1.5 font-medium"
                       />
                     </div>
                   </div>
@@ -1649,14 +1649,15 @@ export default function ProductsPage() {
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        หมวดหมู่
+                        หมวดหมู่ <span className="text-red-500">*</span>
                       </label>
-                      <input
-                        type="text"
+                      <AutocompleteSuggest
+                        required
                         value={formData.category}
-                        onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-                        placeholder="เครื่องดื่มเย็น"
-                        className="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 font-medium"
+                        onChange={(val) => setFormData({ ...formData, category: val })}
+                        suggestions={existingCategories}
+                        placeholder="เช่น เครื่องดื่มเย็น (หรือพิมพ์ใหม่)"
+                        inputClassName="!px-2.5 !py-1.5 font-medium"
                       />
                     </div>
                     <div>

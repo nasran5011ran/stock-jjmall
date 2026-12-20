@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/auth';
@@ -206,7 +207,7 @@ export async function POST(req: NextRequest) {
 
     // Generate unique requisition number REQ-YYYYMMDD-XXXX
     const todayStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
+    const randomSuffix = crypto.randomInt(1000, 10000);
     const requisitionNumber = `REQ-${todayStr}-${randomSuffix}`;
 
     const requestingStore = await prisma.user.findUnique({

@@ -1,5 +1,8 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { recordBankPayment } from '@/lib/payment-listener';
+
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /**
  * Universal Bank & Payment Gateway Webhook Receiver
@@ -7,15 +10,33 @@ import { recordBankPayment } from '@/lib/payment-listener';
  */
 export async function POST(req: NextRequest) {
   try {
+    const expectedSecret = process.env.WEBHOOK_SECRET;
+    if (expectedSecret) {
+      const provided = req.headers.get('x-webhook-secret') || '';
+      const expectedBuf = Buffer.from(expectedSecret, 'utf8');
+      const providedBuf = Buffer.from(provided, 'utf8');
+      if (
+        expectedBuf.length !== providedBuf.length ||
+        !crypto.timingSafeEqual(expectedBuf, providedBuf)
+      ) {
+        return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
+      }
+    }
+
     const rawBody = await req.text();
-    let body: any = {};
+    let body: Record<string, any> = Object.create(null);
     try {
-      body = JSON.parse(rawBody);
+      const parsed = JSON.parse(rawBody);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        body = parsed;
+      }
     } catch {
-      // Parse form-urlencoded if sent as form
+      // Parse form-urlencoded if sent as form (guard against prototype pollution)
       const params = new URLSearchParams(rawBody);
       params.forEach((value, key) => {
-        body[key] = value;
+        if (!FORBIDDEN_KEYS.has(key)) {
+          body[key] = value;
+        }
       });
     }
 
@@ -40,17 +61,17 @@ export async function POST(req: NextRequest) {
     if (amount && Number(amount) > 0) {
       recordBankPayment({
         txRef: String(txRef),
-        storeId: storeId ? parseInt(storeId, 10) : null,
+        storeId: storeId ? parseInt(String(storeId), 10) : null,
         amount: Number(amount),
         bank: String(bank),
       });
 
-      console.log(`[Bank Webhook] Payment Received: ฿${amount} (Ref: ${txRef})`);
+      console.log(`[Bank Webhook] Payment Received: ฿${Number(amount)} (Ref: ${String(txRef).slice(0, 64)})`);
     }
 
     return NextResponse.json({ success: true, message: 'Webhook received and processed' });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Webhook error:', error);
-    return NextResponse.json({ success: false, message: error.message }, { status: 500 });
+    return NextResponse.json({ success: false, message: 'Internal Server Error' }, { status: 500 });
   }
 }

@@ -1,7 +1,22 @@
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { cookies } from 'next/headers';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'jj-mall-secret-key-2026';
+const globalForAuth = globalThis as unknown as { __ephemeralJwtSecret?: string };
+
+function getJwtSecret(): string {
+  const envSecret = process.env.JWT_SECRET;
+  if (envSecret && envSecret.trim().length > 0) {
+    return envSecret;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET environment variable is required in production');
+  }
+  if (!globalForAuth.__ephemeralJwtSecret) {
+    globalForAuth.__ephemeralJwtSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return globalForAuth.__ephemeralJwtSecret;
+}
 
 export interface UserPayload {
   id: number;
@@ -11,13 +26,13 @@ export interface UserPayload {
 }
 
 export function signToken(payload: UserPayload): string {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: '7d' });
+  return jwt.sign(payload, getJwtSecret(), { algorithm: 'HS256', expiresIn: '7d' });
 }
 
 export function verifyToken(token: string): UserPayload | null {
   try {
-    return jwt.verify(token, JWT_SECRET) as UserPayload;
-  } catch (error) {
+    return jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] }) as UserPayload;
+  } catch {
     return null;
   }
 }

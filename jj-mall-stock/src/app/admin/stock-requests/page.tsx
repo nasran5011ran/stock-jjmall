@@ -818,7 +818,7 @@ export default function AdminStockRequestsPage() {
                 </span>
               </div>
 
-              <div className="border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+              <div className="border border-slate-200 rounded-2xl overflow-x-auto shadow-2xs">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-100/90 text-slate-700 font-bold uppercase text-[10px]">
                     <tr>
@@ -944,7 +944,7 @@ export default function AdminStockRequestsPage() {
       {/* RECEIVE STOCK-IN MODAL (Step 2: Enter actual received quantity & optional cost before adding to stock) */}
       {isReceiveModalOpen && selectedRequisition && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-4xl w-full p-6 sm:p-7 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 max-h-[92vh] overflow-y-auto">
+          <div className="bg-white rounded-3xl max-w-6xl w-full p-6 sm:p-7 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 max-h-[92vh] overflow-y-auto">
             {/* Header */}
             <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
               <div className="flex items-center gap-2.5">
@@ -1005,7 +1005,7 @@ export default function AdminStockRequestsPage() {
                 </span>
               </div>
 
-              <div className="border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+              <div className="border border-slate-200 rounded-2xl overflow-x-auto shadow-2xs">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-100/90 text-slate-700 font-bold uppercase text-[10px]">
                     <tr>
@@ -1014,7 +1014,7 @@ export default function AdminStockRequestsPage() {
                       <th className="py-2.5 px-3 text-right">สต็อกเดิมที่ร้าน</th>
                       <th className="py-2.5 px-3 text-right">จำนวนที่ขอ</th>
                       <th className="py-2.5 px-3 text-center">จำนวนที่รับจริง *</th>
-                      <th className="py-2.5 px-3 text-center">สถานะจำนวน</th>
+                      <th className="py-2.5 px-3 text-center whitespace-nowrap">สถานะจำนวน</th>
                       <th className="py-2.5 px-3 text-right">ราคา/หน่วย (฿)</th>
                       <th className="py-2.5 px-3 text-right">รวมเงินจริง (฿)</th>
                       <th className="py-2.5 px-3 text-right">สต็อกหลังรับเข้า</th>
@@ -1083,21 +1083,21 @@ export default function AdminStockRequestsPage() {
                           </td>
 
                           {/* Status Badge */}
-                          <td className="py-3 px-3 text-center">
+                          <td className="py-3 px-3 text-center whitespace-nowrap">
                             {isZero ? (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
+                              <span className="inline-block whitespace-nowrap px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
                                 ไม่ได้รับ (0)
                               </span>
                             ) : isShort ? (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800" title={`ขาด ${(reqQty - recQty).toLocaleString()} ${item.unit}`}>
+                              <span className="inline-block whitespace-nowrap px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800" title={`ขาด ${(reqQty - recQty).toLocaleString()} ${item.unit}`}>
                                 ขาด -{(reqQty - recQty).toLocaleString()}
                               </span>
                             ) : isOver ? (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800">
+                              <span className="inline-block whitespace-nowrap px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800">
                                 เกิน +{(recQty - reqQty).toLocaleString()}
                               </span>
                             ) : (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                              <span className="inline-block whitespace-nowrap px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
                                 ครบตามขอ
                               </span>
                             )}
@@ -1297,7 +1297,7 @@ export default function AdminStockRequestsPage() {
             {/* Items Table */}
             <div>
               <h4 className="text-xs font-bold text-slate-800 mb-2">รายการวัตถุดิบ ({selectedRequisition.items.length} รายการ)</h4>
-              <div className="border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+              <div className="border border-slate-200 rounded-2xl overflow-x-auto shadow-2xs">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-100/90 text-slate-700 font-bold uppercase text-[10px]">
                     <tr>

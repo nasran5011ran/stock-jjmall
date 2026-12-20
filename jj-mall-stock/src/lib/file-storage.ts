@@ -26,8 +26,8 @@ export async function deleteUploadFile(relativeUrlOrPath: string | null | undefi
     const basePath = path.resolve(process.cwd(), 'public', 'uploads');
     const filePath = path.resolve(basePath, cleanPath);
 
-    // Prevent directory traversal
-    if (!filePath.startsWith(basePath)) {
+    // Prevent directory traversal (strict boundary check with path.sep)
+    if (!filePath.startsWith(basePath + path.sep)) {
       console.warn('[FileStorage] Security check failed: Path traversal attempted:', filePath);
       return false;
     }

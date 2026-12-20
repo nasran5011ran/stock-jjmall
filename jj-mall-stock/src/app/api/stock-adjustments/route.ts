@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSession } from '@/lib/auth';
@@ -212,7 +213,7 @@ export async function POST(req: NextRequest) {
     }
 
     const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
+    const randomSuffix = crypto.randomInt(1000, 10000);
     const adjustmentNumber = `ADJ-${dateStr}-${randomSuffix}`;
 
     const isAdmin = session.role === 'ADMIN';
