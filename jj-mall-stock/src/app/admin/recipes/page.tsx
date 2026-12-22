@@ -182,16 +182,18 @@ function RecipesContent() {
     });
   }, [productsWithoutRecipe, modalStoreFilter]);
 
-  // Strictly filter available ingredients to ONLY the store of the selected product
+  // Strictly filter active ingredients to ONLY the store of the selected product
+  // Note: /api/recipes already filters status='ACTIVE' and omits the status field
   const modalAvailableIngredients = useMemo(() => {
+    const activeOnly = allIngredients.filter((ing: any) => ing.status !== 'INACTIVE');
     const prodStoreId = currentSelectedProduct?.storeId ?? null;
     if (prodStoreId) {
-      return allIngredients.filter((ing: any) => Number(ing.storeId) === Number(prodStoreId));
+      return activeOnly.filter((ing: any) => Number(ing.storeId) === Number(prodStoreId));
     }
     if (modalStoreFilter && modalStoreFilter !== 'ALL') {
-      return allIngredients.filter((ing: any) => Number(ing.storeId) === Number(modalStoreFilter));
+      return activeOnly.filter((ing: any) => Number(ing.storeId) === Number(modalStoreFilter));
     }
-    return allIngredients;
+    return activeOnly;
   }, [allIngredients, currentSelectedProduct, modalStoreFilter]);
 
   const currentActiveStoreId = useMemo(() => {
@@ -311,6 +313,7 @@ function RecipesContent() {
   const [quickAddCode, setQuickAddCode] = useState('');
   const [quickAddCategory, setQuickAddCategory] = useState('');
   const [quickAddUnit, setQuickAddUnit] = useState('');
+  const [quickAddStatus, setQuickAddStatus] = useState<'ACTIVE' | 'INACTIVE'>('ACTIVE');
   const [quickAddCost, setQuickAddCost] = useState('');
   const [showNameSuggestions, setShowNameSuggestions] = useState(false);
   const [showCategorySuggestions, setShowCategorySuggestions] = useState(false);
@@ -345,13 +348,13 @@ function RecipesContent() {
 
   const filteredCategories = useMemo(() => {
     const q = quickAddCategory.trim().toLowerCase();
-    if (!q) return []; // ยังไม่ต้องแสดงกล่อง ให้ผู้ใช้พิมพ์เองก่อน
+    if (!q) return systemCategories;
     return systemCategories.filter((c) => c.toLowerCase().includes(q));
   }, [systemCategories, quickAddCategory]);
 
   const filteredUnits = useMemo(() => {
     const q = quickAddUnit.trim().toLowerCase();
-    if (!q) return []; // ยังไม่ต้องแสดงกล่อง ให้ผู้ใช้พิมพ์เองก่อน
+    if (!q) return systemUnits;
     return systemUnits.filter((u) => u.toLowerCase().includes(q));
   }, [systemUnits, quickAddUnit]);
 
@@ -365,6 +368,7 @@ function RecipesContent() {
     setQuickAddCategory('');
     setQuickAddUnit('');
     setQuickAddCost('');
+    setQuickAddStatus('ACTIVE');
     setShowNameSuggestions(false);
     setShowCategorySuggestions(false);
     setShowUnitSuggestions(false);
@@ -398,7 +402,7 @@ function RecipesContent() {
           costPerUnit: parseFloat(quickAddCost) || 0,
           currentStock: 0,
           minStock: 0,
-          status: 'ACTIVE',
+          status: quickAddStatus,
           storeId: quickAddStoreId,
         }),
       });
@@ -1126,16 +1130,6 @@ function RecipesContent() {
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">
                       สินค้าที่กำลังแก้ไขสูตร
                     </label>
-                    <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 font-bold text-slate-800 text-xs flex items-center justify-between">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span>{editingRecipe.product.name} ({editingRecipe.product.code})</span>
-                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 flex items-center gap-1">
-                          <Store className="w-3 h-3 text-amber-600" />
-                          <span>ร้าน: {editingRecipe.product.store?.name || staffStores.find((s) => s.id === editingRecipe.product.storeId)?.name || 'ไม่ระบุร้าน'}</span>
-                        </span>
-                      </div>
-                      <span className="text-emerald-700 font-mono">฿{Number(editingRecipe.product.price).toFixed(2)}</span>
-                    </div>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-1">
@@ -1466,13 +1460,19 @@ function RecipesContent() {
                                     const hasExactIdMatch = Boolean(item.ingredientId && selectedIng && item.customName === selectedIng.name);
                                     const searchKeyword = hasExactIdMatch ? '' : (item.customName || '').trim().toLowerCase();
 
+                                    const usedIdsInOtherRows = new Set(
+                                      recipeFormItems
+                                        .filter((r, rIdx) => rIdx !== idx && r.ingredientId)
+                                        .map((r) => Number(r.ingredientId))
+                                    );
                                     const ingredientSource = modalAvailableIngredients;
                                     const filtered = ingredientSource.filter(
                                       (ing: any) =>
-                                        !searchKeyword ||
-                                        ing.name.toLowerCase().includes(searchKeyword) ||
-                                        ing.code.toLowerCase().includes(searchKeyword) ||
-                                        (ing.category && ing.category.toLowerCase().includes(searchKeyword))
+                                        !usedIdsInOtherRows.has(Number(ing.id)) &&
+                                        (!searchKeyword ||
+                                          ing.name.toLowerCase().includes(searchKeyword) ||
+                                          ing.code.toLowerCase().includes(searchKeyword) ||
+                                          (ing.category && ing.category.toLowerCase().includes(searchKeyword)))
                                     );
                                     const isExactExisting = ingredientSource.some(
                                       (ing: any) => ing.name.trim().toLowerCase() === searchKeyword
@@ -1946,19 +1946,14 @@ function RecipesContent() {
             {/* Header */}
             <div className="flex items-center justify-between pb-3.5 border-b border-slate-100">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center shadow-xs">
-                  <Plus className="w-5 h-5" />
+                <div className="w-9 h-9 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center shadow-xs">
+                  <Layers className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-base font-black text-slate-900">
-                    เพิ่มวัตถุดิบใหม่เข้าคลังร้านค้า
+                  <h3 className="text-base font-bold text-slate-800">
+                    เพิ่มวัตถุดิบใหม่
                   </h3>
-                  <div className="flex items-center gap-1.5 mt-0.5 text-xs text-slate-500">
-                    <Store className="w-3.5 h-3.5 text-slate-400" />
-                    <span>
-                      ร้าน: <strong className="text-emerald-700">{staffStores.find((s) => s.id === quickAddStoreId)?.name || 'ไม่ระบุร้าน'}</strong>
-                    </span>
-                  </div>
+                  <p className="text-[11px] text-slate-400">กรอกข้อมูลพื้นฐานของวัตถุดิบ</p>
                 </div>
               </div>
               <button
@@ -1982,16 +1977,9 @@ function RecipesContent() {
             <form onSubmit={handleQuickAddIngredientSubmit} className="space-y-3.5 mt-4">
               {/* Ingredient Name with real-time system suggestions */}
               <div className="relative">
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-bold text-slate-700">
-                    ชื่อวัตถุดิบ <span className="text-red-500">*</span>
-                  </label>
-                  {systemIngredientTemplates.length > 0 && (
-                    <span className="text-[10px] text-slate-400 font-medium">
-                      {systemIngredientTemplates.length} รายการในระบบ
-                    </span>
-                  )}
-                </div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  ชื่อวัตถุดิบ <span className="text-red-500">*</span>
+                </label>
                 <div className="relative">
                   <input
                     type="text"
@@ -2079,17 +2067,157 @@ function RecipesContent() {
                 )}
               </div>
 
-              {/* Code & Cost */}
-              <div className="grid grid-cols-2 gap-3">
+              {/* Row 2: Category & Unit side-by-side (matching /admin/ingredients) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* Category with real-time system suggestions */}
+                <div className="relative">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    หมวดหมู่วัตถุดิบ
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      placeholder="พิมพ์หรือเลือกหมวดหมู่..."
+                      value={quickAddCategory}
+                      onFocus={() => setShowCategorySuggestions(true)}
+                      onClick={() => setShowCategorySuggestions(true)}
+                      onChange={(e) => {
+                        setQuickAddCategory(e.target.value);
+                        setShowCategorySuggestions(true);
+                      }}
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white font-medium text-slate-800 pr-7"
+                    />
+                    {quickAddCategory && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuickAddCategory('');
+                          setShowCategorySuggestions(false);
+                        }}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs px-1"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Suggestions Dropdown */}
+                  {showCategorySuggestions && filteredCategories.length > 0 && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-10"
+                        onClick={() => setShowCategorySuggestions(false)}
+                      />
+                      <div className="absolute left-0 right-0 top-full mt-1 max-h-40 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl z-20 py-1 divide-y divide-slate-50">
+                        <div className="px-2.5 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider bg-slate-50">
+                          หมวดหมู่ในระบบ ({filteredCategories.length})
+                        </div>
+                        {filteredCategories.map((cat) => (
+                          <button
+                            key={cat}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              setQuickAddCategory(cat);
+                              setShowCategorySuggestions(false);
+                            }}
+                            className={`w-full text-left px-3 py-1.5 text-xs hover:bg-emerald-50 hover:text-emerald-800 transition-colors flex items-center justify-between cursor-pointer ${
+                              quickAddCategory === cat ? 'bg-emerald-50 font-bold text-emerald-700' : 'text-slate-700'
+                            }`}
+                          >
+                            <span>{cat}</span>
+                            {quickAddCategory === cat && <Check className="w-3.5 h-3.5 text-emerald-600" />}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Unit with real-time system suggestions */}
+                <div className="relative">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    หน่วยนับ (Unit) <span className="text-red-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      required
+                      placeholder="พิมพ์หรือเลือกหน่วยนับ..."
+                      value={quickAddUnit}
+                      onFocus={() => setShowUnitSuggestions(true)}
+                      onClick={() => setShowUnitSuggestions(true)}
+                      onChange={(e) => {
+                        setQuickAddUnit(e.target.value);
+                        setShowUnitSuggestions(true);
+                      }}
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white font-medium pr-7"
+                    />
+                    {quickAddUnit && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuickAddUnit('');
+                          setShowUnitSuggestions(false);
+                        }}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs px-1"
+                      >
+                        ✕
+                      </button>
+                    )}
+
+                    {/* Suggestions Dropdown */}
+                    {showUnitSuggestions && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-20"
+                          onClick={() => setShowUnitSuggestions(false)}
+                        />
+                        <div className="absolute left-0 right-0 top-full mt-1 max-h-44 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-2xl z-30 py-1 divide-y divide-slate-100">
+                          <div className="px-3 py-1 text-[10px] font-bold text-slate-500 uppercase tracking-wider bg-slate-50">
+                            หน่วยนับในระบบ ({filteredUnits.length})
+                          </div>
+                          {filteredUnits.length > 0 ? (
+                            filteredUnits.map((u) => (
+                              <button
+                                key={u}
+                                type="button"
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  setQuickAddUnit(u);
+                                  setShowUnitSuggestions(false);
+                                }}
+                                className={`w-full text-left px-3 py-1.5 text-xs hover:bg-emerald-50 hover:text-emerald-800 transition-colors flex items-center justify-between cursor-pointer ${
+                                  quickAddUnit === u ? 'bg-emerald-50 font-bold text-emerald-700' : 'text-slate-700'
+                                }`}
+                              >
+                                <span>{u}</span>
+                                {quickAddUnit === u && <Check className="w-3.5 h-3.5 text-emerald-600" />}
+                              </button>
+                            ))
+                          ) : (
+                            <div className="p-2.5 text-xs text-slate-500">
+                              ใช้หน่วยนับใหม่: <strong className="text-emerald-700">"{quickAddUnit}"</strong>
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Row 3: Code & Cost */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="block text-xs font-bold text-slate-700">
+                    <label className="block text-xs font-semibold text-slate-700">
                       รหัสวัตถุดิบ <span className="text-red-500">*</span>
                     </label>
                     <button
                       type="button"
                       onClick={() => setQuickAddCode(`ING-${Math.floor(1000 + Math.random() * 9000)}`)}
-                      className="text-[10px] text-emerald-600 hover:underline font-bold"
+                      className="text-[10px] text-emerald-600 hover:underline font-bold cursor-pointer"
                     >
                       สุ่มใหม่
                     </button>
@@ -2097,201 +2225,55 @@ function RecipesContent() {
                   <input
                     type="text"
                     required
-                    placeholder="เช่น ING-001"
+                    placeholder="เช่น ING-MILO001"
                     value={quickAddCode}
                     onChange={(e) => setQuickAddCode(e.target.value.toUpperCase())}
-                    className="w-full px-3 py-2 text-xs font-mono font-bold rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-slate-50 uppercase"
+                    className="w-full px-3 py-2 text-xs font-mono font-bold rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white uppercase"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     ต้นทุน/หน่วย (฿)
                   </label>
                   <input
                     type="number"
-                    step="any"
+                    step="0.001"
                     min="0"
                     placeholder="0.00"
                     value={quickAddCost}
                     onChange={(e) => setQuickAddCost(e.target.value)}
-                    className="w-full px-3 py-2 text-xs text-right font-mono rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white"
+                    className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white"
                   />
                 </div>
               </div>
 
-              {/* Category with real-time system suggestions */}
-              <div className="relative">
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-bold text-slate-700">
-                    หมวดหมู่
+              {/* Row 4: Locked Store & Status side-by-side (matching /admin/ingredients) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    ร้านค้า <span className="text-red-500">*</span>
                   </label>
-                  <span className="text-[10px] text-slate-400 font-medium">
-                    {systemCategories.length} หมวดในระบบ
-                  </span>
-                </div>
-                <div className="relative">
-                  <input
-                    type="text"
-                    placeholder="พิมพ์เพื่อค้นหาหรือระบุหมวดหมู่..."
-                    value={quickAddCategory}
-                    onFocus={() => {
-                      if (quickAddCategory.trim()) setShowCategorySuggestions(true);
-                    }}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setQuickAddCategory(val);
-                      setShowCategorySuggestions(Boolean(val.trim()));
-                    }}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white pr-7"
-                  />
-                  {quickAddCategory && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setQuickAddCategory('');
-                        setShowCategorySuggestions(false);
-                      }}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs px-1"
-                    >
-                      ✕
-                    </button>
-                  )}
+                  <div className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-100 text-slate-700 font-bold flex items-center gap-1.5 cursor-not-allowed">
+                    <Store className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="truncate">
+                      {staffStores.find((s) => s.id === quickAddStoreId)?.name || 'ไม่ระบุร้าน'}
+                    </span>
+                  </div>
                 </div>
 
-                {/* Suggestions Dropdown */}
-                {showCategorySuggestions && filteredCategories.length > 0 && (
-                  <>
-                    <div
-                      className="fixed inset-0 z-10"
-                      onClick={() => setShowCategorySuggestions(false)}
-                    />
-                    <div className="absolute left-0 right-0 top-full mt-1 max-h-40 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl z-20 py-1 divide-y divide-slate-50">
-                      <div className="px-2.5 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider bg-slate-50">
-                        หมวดหมู่ในระบบ ({filteredCategories.length})
-                      </div>
-                      {filteredCategories.map((cat) => (
-                        <button
-                          key={cat}
-                          type="button"
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            setQuickAddCategory(cat);
-                            setShowCategorySuggestions(false);
-                          }}
-                          className={`w-full text-left px-3 py-1.5 text-xs hover:bg-emerald-50 hover:text-emerald-800 transition-colors flex items-center justify-between cursor-pointer ${
-                            quickAddCategory === cat ? 'bg-emerald-50 font-bold text-emerald-700' : 'text-slate-700'
-                          }`}
-                        >
-                          <span>{cat}</span>
-                          {quickAddCategory === cat && <Check className="w-3.5 h-3.5 text-emerald-600" />}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </div>
-
-              {/* Unit with real-time system suggestions */}
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-bold text-slate-700">
-                    หน่วยนับ (Unit) <span className="text-red-500">*</span>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    สถานะการใช้งาน
                   </label>
-                  <span className="text-[10px] text-slate-400 font-medium">
-                    {systemUnits.length} หน่วยในระบบ
-                  </span>
-                </div>
-                <div className="relative">
-                  <input
-                    type="text"
-                    required
-                    placeholder="พิมพ์เพื่อค้นหาหรือเลือกหน่วยนับ..."
-                    value={quickAddUnit}
-                    onFocus={() => {
-                      if (quickAddUnit.trim()) setShowUnitSuggestions(true);
-                    }}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setQuickAddUnit(val);
-                      setShowUnitSuggestions(Boolean(val.trim()));
-                    }}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white font-medium pr-7"
-                  />
-                  {quickAddUnit && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setQuickAddUnit('');
-                        setShowUnitSuggestions(false);
-                      }}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs px-1"
-                    >
-                      ✕
-                    </button>
-                  )}
-
-                  {/* Drop-up Suggestions Dropdown (Opens above input so it is never hidden by bottom of modal) */}
-                  {showUnitSuggestions && (
-                    <>
-                      <div
-                        className="fixed inset-0 z-20"
-                        onClick={() => setShowUnitSuggestions(false)}
-                      />
-                      <div className="absolute left-0 right-0 bottom-full mb-1.5 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-2xl shadow-2xl z-30 py-1 divide-y divide-slate-100 ring-2 ring-emerald-500/10 animate-in fade-in zoom-in-95 duration-100">
-                        <div className="px-3 py-1.5 text-[10px] font-bold text-slate-500 uppercase tracking-wider bg-slate-50 flex items-center justify-between">
-                          <span>หน่วยนับในระบบ ({filteredUnits.length})</span>
-                          <span className="text-[9px] text-emerald-600 font-bold">คลิกเพื่อเลือก</span>
-                        </div>
-                        {filteredUnits.length > 0 ? (
-                          filteredUnits.map((u) => (
-                            <button
-                              key={u}
-                              type="button"
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                setQuickAddUnit(u);
-                                setShowUnitSuggestions(false);
-                              }}
-                              className={`w-full text-left px-3 py-2 text-xs hover:bg-emerald-50 hover:text-emerald-800 transition-colors flex items-center justify-between cursor-pointer ${
-                                quickAddUnit === u ? 'bg-emerald-50 font-bold text-emerald-700' : 'text-slate-700'
-                              }`}
-                            >
-                              <span>{u}</span>
-                              {quickAddUnit === u && <Check className="w-3.5 h-3.5 text-emerald-600" />}
-                            </button>
-                          ))
-                        ) : (
-                          <div className="p-3 text-xs text-slate-500 flex items-center justify-between">
-                            <span>ใช้หน่วยนับใหม่: <strong className="text-emerald-700 font-bold">"{quickAddUnit}"</strong></span>
-                            <span className="text-[10px] text-slate-400">(พิมพ์บันทึกได้ทันที)</span>
-                          </div>
-                        )}
-                      </div>
-                    </>
-                  )}
-                </div>
-
-                {/* Quick Unit Badges */}
-                <div className="flex items-center gap-1.5 mt-2 overflow-x-auto pb-0.5">
-                  <span className="text-[10px] font-bold text-slate-400 shrink-0">ยอดนิยม:</span>
-                  {['กรัม', 'มล.', 'ชิ้น', 'ซอง', 'แก้ว', 'ฟอง', 'กก.', 'ลิตร'].map((u) => (
-                    <button
-                      key={u}
-                      type="button"
-                      onClick={() => {
-                        setQuickAddUnit(u);
-                        setShowUnitSuggestions(false);
-                      }}
-                      className={`px-2 py-0.5 text-[11px] font-bold rounded-lg border transition-all cursor-pointer shrink-0 ${
-                        quickAddUnit === u
-                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                          : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
-                      }`}
-                    >
-                      {u}
-                    </button>
-                  ))}
+                  <select
+                    value={quickAddStatus}
+                    onChange={(e) => setQuickAddStatus(e.target.value as 'ACTIVE' | 'INACTIVE')}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 bg-white cursor-pointer font-medium"
+                  >
+                    <option value="ACTIVE">พร้อมใช้งาน (Active)</option>
+                    <option value="INACTIVE">ระงับการใช้งาน (Inactive)</option>
+                  </select>
                 </div>
               </div>
 
